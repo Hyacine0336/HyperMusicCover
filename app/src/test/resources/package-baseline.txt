@@ -13,6 +13,7 @@ app-imports-hook app/ModuleBridge.kt -> transit.MetroCodeIsland
 app-imports-hook ui/screen/features/FeaturesPage.kt -> island.MiniPlayerConfig
 app-imports-hook ui/screen/features/LyricStylePage.kt -> lyrics.HdrDisplay
 app-imports-hook ui/screen/features/LyricStylePage.kt -> lyrics.LyricAppearance
+app-imports-hook ui/nav/AppNavHost.kt -> MainScreen
 
 # island, immersive and transit import each other round: one cycle of three (stage 7b).
 feature-cycle island/LockIslands.kt -> immersive.CountdownScene

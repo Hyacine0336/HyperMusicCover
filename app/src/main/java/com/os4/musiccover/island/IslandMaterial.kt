@@ -43,7 +43,14 @@ internal object IslandMaterial {
     class Recipe(val calls: List<Recorded>, val background: Drawable.ConstantState?, val signature: Any)
 
     /** The effect a lock screen row wears now, and the style its Context is fixed to. */
-    class State(val type: Any, val typeName: String, val effect: Any, val style: Any, val styleName: String) {
+    class State(
+        val type: Any,
+        val typeName: String,
+        val effect: Any,
+        val style: Any,
+        val styleName: String,
+        val lightWallpaper: Boolean = false,
+    ) {
         val key: String get() = "${effect.javaClass.simpleName}/$styleName"
     }
 
@@ -192,7 +199,7 @@ internal object IslandMaterial {
         }
         val type = effectTypes?.firstOrNull { (it as Enum<*>).name == typeName } ?: return null
         val effect = rowEffects?.get(type) ?: return null
-        return State(type, typeName, effect, style, (style as Enum<*>).name)
+        return State(type, typeName, effect, style, (style as Enum<*>).name, light)
     }
 
     /** The media card's effect for the same state: its recipe stands in until a row's is recorded. */
@@ -377,6 +384,44 @@ internal object IslandMaterial {
         val s = state() ?: return false
         if (key == s.key) return true
         return recipes[s.key] == null && key == mediaKey(s)
+    }
+
+    /** Live light-wallpaper flag from SystemUI's notification material state. */
+    fun isLightWallpaper(): Boolean = state()?.lightWallpaper ?: false
+
+    /** Live full-AOD flag from SystemUI's notification material state. */
+    fun isFullAod(): Boolean = state()?.typeName?.contains("FULL_AOD") == true
+
+    /** Best recorded 42-float OEM glass array for the active state, if any. */
+    fun currentGlassParams(context: Context): FloatArray? {
+        val recipe = activeRecipe(context) ?: return null
+        for (call in recipe.calls) {
+            if (call.method.name == "setMiGlassCompat") {
+                val arr = call.args.firstOrNull { it is FloatArray && it.size >= HyperLightSoftGlassClient.GLASS_PARAMS_SIZE } as? FloatArray
+                if (arr != null) return arr
+            }
+        }
+        return null
+    }
+
+    /** Best recorded OEM background blend colors for the active state, if any. */
+    fun currentBlendColors(context: Context): IntArray? {
+        val recipe = activeRecipe(context) ?: return null
+        for (call in recipe.calls) {
+            if (call.method.name == "applyElementViewBlend" || call.method.name.contains("BlendColor")) {
+                val arr = call.args.firstOrNull { it is IntArray && it.isNotEmpty() } as? IntArray
+                if (arr != null) return arr
+            }
+        }
+        return null
+    }
+
+    private fun activeRecipe(context: Context): Recipe? {
+        val key = islandKey(context) ?: return null
+        recipes[key]?.let { return it }
+        val s = state() ?: return null
+        val mk = mediaKey(s) ?: return null
+        return recipes[mk]
     }
 
     /** The key the islands are dressed by; the last one known when the state cannot be read. */
@@ -711,6 +756,7 @@ internal object IslandMaterial {
 
     /** Retirement: the views and the row it held. The hooks are the ledger's. */
     fun retire() {
+        HyperLightBridge.retire()
         dressedAs.clear()
         lastRow = null
         recording = null

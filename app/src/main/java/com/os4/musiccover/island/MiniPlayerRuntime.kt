@@ -87,6 +87,26 @@ object MiniPlayerRuntime {
     /** MiniPlayerConfig.ENABLED && MiniPlayerConfig.COVER_IN_ISLAND as saved; kept by applyConfig. */
     @Volatile private var coverInIslandSaved: Boolean? = null
 
+    /** MiniPlayerConfig.ENABLED && MiniPlayerConfig.HYPERLIGHT_GLASS as saved; kept by applyConfig. */
+    @Volatile private var hyperLightGlassSaved: Boolean? = null
+
+    /** Whether lock screen islands and shortcut discs should use HyperLight 1.2.5+ SFG/LiquidGlass API. */
+    internal fun hyperLightGlassEnabled(): Boolean {
+        hyperLightGlassSaved?.let { return it }
+        val ctx = Main.sAppCtx ?: return false
+        val config = JSONObject(configJson(ctx))
+        return (config.optBoolean(MiniPlayerConfig.ENABLED) &&
+            config.optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS)).also {
+            hyperLightGlassSaved = it
+            if (it) {
+                HyperLightBridge.syncEnabled(ctx, true) {
+                    bumpGeneration(BUMP_HYPERLIGHT)
+                    refreshSoon()
+                }
+            }
+        }
+    }
+
     /** Whether cover mode and lyrics coexist with the lock screen island without forcing the native card. */
     @JvmStatic fun coverInIsland(): Boolean {
         coverInIslandSaved?.let { return it }
@@ -129,6 +149,22 @@ object MiniPlayerRuntime {
             parsed.optBoolean(MiniPlayerConfig.COVER_IN_ISLAND)
         val coverIslandChanged = coverIsland != coverInIslandSaved
         coverInIslandSaved = coverIsland
+        val hlGlass = parsed.optBoolean(MiniPlayerConfig.ENABLED) &&
+            parsed.optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS)
+        val hlGlassChanged = hlGlass != hyperLightGlassSaved
+        hyperLightGlassSaved = hlGlass
+        HyperLightBridge.syncEnabled(context, hlGlass) {
+            bumpGeneration(BUMP_HYPERLIGHT)
+            refreshSoon()
+        }
+        if (hlGlassChanged) {
+            if (!hlGlass) {
+                for (v in dressedViews.toList()) {
+                    HyperLightBridge.clearView(v, v.parent as? View)
+                }
+            }
+            bumpGeneration(BUMP_HYPERLIGHT)
+        }
         syncNotificationGrouping(context)
         lastRoot?.get()?.let { root -> root.post { attach(root, lastShortcutController?.get()) } }
         refresh()
@@ -182,6 +218,7 @@ object MiniPlayerRuntime {
         installTask = null
         lastRebindAt = 0L
         coverInIslandSaved = null
+        hyperLightGlassSaved = null
         val all = synchronized(controllers) {
             val held = controllers.entries.map { it.key to it.value }
             controllers.clear()
@@ -709,7 +746,11 @@ object MiniPlayerRuntime {
      * after a '#'. The pill builds a new layer only when the part before the '#' changes
      * (MiniPlayerMaterialState): another effect, not new values of the same one.
      */
-    internal val materialStyleKey: String get() = "${islandKey ?: "none"}#$materialGeneration"
+    internal val materialStyleKey: String get() {
+        val base = islandKey ?: "none"
+        val prefix = if (hyperLightGlassEnabled() && HyperLightBridge.isActive()) "hyperlight/" else ""
+        return "$prefix$base#$materialGeneration"
+    }
 
     /** The islands' material key as last read; a new one is a dressing of every island. */
     @Volatile private var islandKey: String? = null
@@ -742,6 +783,8 @@ object MiniPlayerRuntime {
                 refreshSoon()
             }
         }
+        // Pre-warm HyperLight SFG snapshot early if opted in so frame 0 already has live params.
+        runCatching { hyperLightGlassEnabled() }
     }
 
     /** For IslandMaterial: a line in the material log. */
@@ -915,8 +958,20 @@ object MiniPlayerRuntime {
             if (blurOpened) {
                 // The OEM's own frame, as its rows take it: the islands wear a row's material.
                 val colours = IntArray(6) { args[4 + it] as Int }
-                blendMethod?.invoke(null, ctx, view, false, colours, false)
                 val params = args[10] as? FloatArray
+                if (hyperLightGlassEnabled() && HyperLightBridge.isActive()) {
+                    if (HyperLightBridge.applyAodFrame(
+                            view,
+                            params,
+                            colours,
+                            aodDimFraction,
+                            IslandMaterial.isLightWallpaper(),
+                        )
+                    ) {
+                        return@runCatching
+                    }
+                }
+                blendMethod?.invoke(null, ctx, view, false, colours, false)
                 if (args[12] == true && params != null) glassMethod?.invoke(null, view, params)
             } else {
                 val id = ctx.resources.getIdentifier("notification_media_fullaod_item_bg", "drawable",
@@ -1866,7 +1921,7 @@ object MiniPlayerRuntime {
     @JvmStatic fun describe(): String {
         val sb = StringBuilder("gone: " + synchronized(goneLog) { goneLog.joinToString(" ; ") } +
             " || material=$islandKey gen=$materialGeneration " +
-            "${IslandMaterial.describe()} " +
+            "${IslandMaterial.describe()} ${HyperLightBridge.describe()} " +
             "aod=${MiniPlayerScene.aodActive} ${describeAodDim()} ${describeMatLog()} ${describeDressCount()} || ${LockIslands.describe()} || touches: " +
             synchronized(touchLog) { touchLog.joinToString(" ; ") })
         synchronized(controllers) { controllers.values.toList() }.forEach { held ->
@@ -2160,22 +2215,56 @@ object MiniPlayerRuntime {
                 }
             val util = Class.forName("com.android.systemui.statusbar.notification.utils.NotificationUtil",
                 false, classLoader)
-            (view.parent as? View)?.let { container -> run {
+            val baseSmallBlur = runCatching {
+                res.getDimensionPixelSize(id("dimen", "notification_glass_small_blur_max_radius"))
+            }.getOrDefault(36)
+            val baseBigBlur = runCatching {
+                res.getDimensionPixelSize(id("dimen", "notification_glass_big_blur_max_radius"))
+            }.getOrDefault(500)
+            val container = view.parent as? View
+            container?.let { c -> run {
                 // Blur mode 1, the notification container radius, and through the window.
                 util.getMethod("applyContainerViewBlur", Context::class.java, View::class.java,
                     Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
-                    Boolean::class.javaPrimitiveType).invoke(null, ctx, container, 0, 0, false)
+                    Boolean::class.javaPrimitiveType).invoke(null, ctx, c, 0, 0, false)
                 View::class.java.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType).invoke(container,
-                    res.getDimensionPixelSize(id("dimen", "notification_glass_small_blur_max_radius")),
-                    res.getDimensionPixelSize(id("dimen", "notification_glass_big_blur_max_radius")))
+                    Int::class.javaPrimitiveType).invoke(c, baseSmallBlur, baseBigBlur)
                 runCatching {
                     Class.forName("miuix.core.util.MiuiBlurUtils", false, classLoader)
-                        .getMethod("setMiBlurWinType", View::class.java).invoke(null, container)
+                        .getMethod("setMiBlurWinType", View::class.java).invoke(null, c)
                 }
-                if (notificationStyle) matchRowContainer(container)
+                if (notificationStyle) matchRowContainer(c)
             } }
-            val worn = IslandMaterial.replay(view, classLoader)
+            val hlOn = hyperLightGlassEnabled()
+            if (hlOn) {
+                HyperLightBridge.syncEnabled(ctx, true) {
+                    bumpGeneration(BUMP_HYPERLIGHT)
+                    refreshSoon()
+                }
+            }
+            val containerBgBlur = container?.let { c ->
+                runCatching {
+                    View::class.java.getMethod("getMiBackgroundBlurRadius").invoke(c) as Int
+                }.getOrDefault(100)
+            } ?: 100
+            val worn = if (hlOn && HyperLightBridge.applyIsland(
+                    view = view,
+                    container = container,
+                    rawGlassParams = IslandMaterial.currentGlassParams(ctx),
+                    rawBlendColors = IslandMaterial.currentBlendColors(ctx),
+                    baseSmallBlur = baseSmallBlur,
+                    baseBigBlur = baseBigBlur,
+                    baseBgBlur = if (containerBgBlur > 0) containerBgBlur else 100,
+                    dozeAmount = aodDimFraction,
+                    isLightWallpaper = IslandMaterial.isLightWallpaper(),
+                    fullAod = IslandMaterial.isFullAod(),
+                )
+            ) {
+                "hyperlight:${HyperLightBridge.presetTag()}"
+            } else {
+                HyperLightBridge.clearView(view, container)
+                IslandMaterial.replay(view, classLoader)
+            }
             dressedViews.add(view)
             noteDressing(view, worn, missed)
             // Dressed in the AOD - a small island coming up there: dimmed as the rest are.
@@ -2273,7 +2362,8 @@ private const val BUMP_KEY = 0
 private const val BUMP_RECIPE = 1
 private const val BUMP_AOD_ATTACH = 2
 private const val BUMP_AOD_ADOPT = 3
-private val BUMP_NAMES = arrayOf("key", "recipe", "aodAttach", "aodAdopt")
+private const val BUMP_HYPERLIGHT = 4
+private val BUMP_NAMES = arrayOf("key", "recipe", "aodAttach", "aodAdopt", "hyperlight")
 
 /** The full-screen AOD's colour run quiet this long: over, whether or not it said so. */
 private const val AOD_DIM_SETTLE_MS = 600L

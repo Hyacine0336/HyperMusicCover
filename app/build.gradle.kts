@@ -38,8 +38,8 @@ android {
         // CI stamps builds so every one is distinguishable in LSPosed and in the About page:
         // release.yml derives -PmcVersionName / -PmcVersionCode from the tag, nightly.yml adds
         // -PmcVersionSuffix. Plain local builds default to the latest upstream stable release.
-        versionCode = (findProperty("mcVersionCode") as String?)?.toInt() ?: 962003
-        versionName = ((findProperty("mcVersionName") as String?) ?: "0.9.62-pad.3") +
+        versionCode = (findProperty("mcVersionCode") as String?)?.toInt() ?: 962004
+        versionName = ((findProperty("mcVersionName") as String?) ?: "0.9.62-pad.4") +
                 ((findProperty("mcVersionSuffix") as String?) ?: "")
         // The hot reload's fault injection (HotReload), for a release-signed test build on the
         // phone: -PmcHrFaults=true. Off in every build CI makes.
@@ -110,8 +110,10 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        // miuix-nav (the in-window navigation host) is built for JVM 21, and its entry DSL is
+        // inline: a 17-target compile cannot inline that bytecode.
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     buildFeatures {
@@ -172,6 +174,7 @@ dependencies {
     implementation(libs.miuix.ui)
     implementation(libs.miuix.material)
     implementation(libs.miuix.blur)
+    implementation(libs.miuix.nav)
     implementation(libs.miuix.glass)
     implementation(libs.miuix.preference)
     implementation(libs.miuix.icons.symbol)
@@ -196,4 +199,11 @@ dependencies {
     testImplementation("io.github.libxposed:api:102.0.0")
     // The real org.json for the JVM tests: android.jar's is a stub (AmapTransitCardTest).
     testImplementation("org.json:json:20231013")
+}
+
+kotlin {
+    compilerOptions {
+        // See compileOptions: miuix-nav's inline entry DSL is JVM 21 bytecode.
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
+    }
 }

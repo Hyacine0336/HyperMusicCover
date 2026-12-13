@@ -51,8 +51,11 @@ object MiniPlayerConfig {
     /** Allow cover mode and lyrics to coexist with the lock screen island, with adaptive lyric height. */
     const val COVER_IN_ISLAND = "coverInIsland"
 
+    /** Apply HyperLight 1.2.5+ SFG / LiquidGlass API parameters to lock screen islands and shortcut discs. */
+    const val HYPERLIGHT_GLASS = "hyperlightGlass"
+
     private val switches = setOf(ENABLED, ADAPTIVE_WIDTH, NAV_KEEP_ON, FOD_LIFT,
-        NORMALS_IN_STACK, STATUS_AT_DATE, COVER_IN_ISLAND)
+        NORMALS_IN_STACK, STATUS_AT_DATE, COVER_IN_ISLAND, HYPERLIGHT_GLASS)
 
     private val defaults = linkedMapOf<String, Any>(
         ENABLED to false,
@@ -70,6 +73,7 @@ object MiniPlayerConfig {
         STATUS_AT_DATE to true,
         FOD_LIFT to true,
         COVER_IN_ISLAND to false,
+        HYPERLIGHT_GLASS to false,
     )
 
     @JvmStatic fun defaultJson(): String = normalizedJson(null)

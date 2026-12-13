@@ -4,7 +4,6 @@ import com.os4.musiccover.ui.util.nextCard
 import com.os4.musiccover.ui.util.AppCard
 import com.os4.musiccover.ui.util.firstCard
 import android.app.Activity
-import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,14 +27,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.os4.musiccover.BuildConfig
 import com.os4.musiccover.LauncherIcon
-import com.os4.musiccover.app.AboutActivity
-import com.os4.musiccover.app.DonateActivity
 import com.os4.musiccover.app.LocaleHelper
 import com.os4.musiccover.LogLevel
 import com.os4.musiccover.app.LsposedService
 import com.os4.musiccover.R
 import com.os4.musiccover.app.SettingsBackup
-import com.os4.musiccover.app.ThemeActivity
+import com.os4.musiccover.ui.nav.Route
 import com.os4.musiccover.updater.UpdateCheck
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -57,6 +54,7 @@ fun SettingsPageView(
     isBlurEnabled: Boolean,
     extraBottomPadding: Dp = 0.dp,
     onShowWelcome: () -> Unit = {},
+    onNavigate: (Route) -> Unit,
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -125,7 +123,7 @@ fun SettingsPageView(
                         title = stringResource(R.string.settings_theme),
                         summary = stringResource(R.string.settings_theme_summary),
                         onClick = {
-                            context.startActivity(Intent(context, ThemeActivity::class.java))
+                            onNavigate(Route.Theme)
                         }
                     )
 
@@ -261,8 +259,18 @@ fun SettingsPageView(
                                     else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         ),
                         onClick = {
-                            context.startActivity(Intent(context, AboutActivity::class.java))
+                            onNavigate(Route.About)
                         }
+                    )
+                    // The help page is about the modules this one reads lyrics through, which
+                    // is still the app itself rather than a feature switch - hence the same card,
+                    // between the version and the donation row.
+                    ArrowPreference(
+                        title = stringResource(R.string.help_title),
+                        summary = stringResource(R.string.help_home_summary),
+                        onClick = {
+                            onNavigate(Route.Help)
+                        },
                     )
                     // The donation row used to be the last card on the home page. It sits with
                     // the About row now, one card rather than two: both are about the app itself
@@ -284,7 +292,7 @@ fun SettingsPageView(
                             )
                         },
                         onClick = {
-                            context.startActivity(Intent(context, DonateActivity::class.java))
+                            onNavigate(Route.Donate)
                         },
                     )
                 }

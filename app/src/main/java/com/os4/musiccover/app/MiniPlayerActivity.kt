@@ -35,37 +35,10 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import com.os4.musiccover.ui.util.AppDropdownPreference
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import kotlin.math.roundToInt
 
-class MiniPlayerActivity : ComponentActivity() {
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleHelper.wrapContext(newBase, LocaleHelper.getSavedLanguage(newBase)))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        val settings = AppSettings.load(this)
-        val theme = runCatching { ColorSchemeMode.valueOf(settings.themeMode) }
-            .getOrDefault(ColorSchemeMode.System)
-        setContent {
-            AppTheme(themeMode = theme, useOs4Ui = settings.useOs4Ui, cardGlass = settings.cardGlass) { MiniPlayerPage(settings.isBlurEnabled, resumes, ::finish) }
-        }
-    }
-
-    // See CoverActivity: asked again each time the screen comes back to the front.
-    private var resumes by mutableIntStateOf(0)
-    private var resumedOnce = false
-
-    override fun onResume() {
-        super.onResume()
-        if (resumedOnce) resumes++ else resumedOnce = true
-    }
-}
-
 @Composable
-private fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
+internal fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
     val context = LocalContext.current
     var configText by remember { mutableStateOf(MiniPlayerConfig.defaultJson()) }
     var alive by remember { mutableStateOf(false) }
@@ -81,6 +54,7 @@ private fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
     LaunchedEffect(lost) { if (lost > 0) alive = false }
     // Whether a query has come back yet: before that, not answering is not yet true.
     var asked by remember { mutableStateOf(false) }
+    var hlStatus by remember { mutableStateOf<HyperLightProbe.Status?>(null) }
     LaunchedEffect(refreshKey, lost) {
         val reply = ModuleBridge.queryAlive(context)
         asked = true
@@ -88,6 +62,9 @@ private fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
         schema = reply.miniConfigSchema
         if (reply.alive && reply.miniConfigSchema >= MiniPlayerConfig.SCHEMA_VERSION)
             configText = reply.miniConfig
+    }
+    LaunchedEffect(refreshKey) {
+        hlStatus = HyperLightProbe.query(context)
     }
     fun push(key: String, value: Any) {
         configText = MiniPlayerConfig.normalizedJson(JSONObject(configText).put(key, value).toString())
@@ -157,6 +134,20 @@ private fun MiniPlayerPage(blur: Boolean, refreshKey: Int, onBack: () -> Unit) {
                             checked = config.optBoolean(MiniPlayerConfig.ADAPTIVE_WIDTH),
                             enabled = ready,
                             onCheckedChange = { push(MiniPlayerConfig.ADAPTIVE_WIDTH, it) })
+                        val hlSummary = when {
+                            hlStatus == null -> stringResource(R.string.mini_hyperlight_glass_summary)
+                            hlStatus!!.glassActive -> stringResource(R.string.mini_hyperlight_glass_connected)
+                            hlStatus!!.apiAvailable -> stringResource(R.string.mini_hyperlight_glass_off_in_hl)
+                            hlStatus!!.installed -> stringResource(R.string.mini_hyperlight_glass_upgrade)
+                            else -> stringResource(R.string.mini_hyperlight_glass_summary)
+                        }
+                        SwitchPreference(
+                            title = stringResource(R.string.mini_hyperlight_glass),
+                            summary = hlSummary,
+                            checked = config.optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS),
+                            enabled = ready,
+                            onCheckedChange = { push(MiniPlayerConfig.HYPERLIGHT_GLASS, it) },
+                        )
                     }
                     SmallTitle(text = stringResource(R.string.mini_section_notifications))
                     AppCard(Modifier.nextCard()) {

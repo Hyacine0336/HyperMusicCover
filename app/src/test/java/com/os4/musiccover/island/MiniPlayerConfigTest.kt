@@ -55,4 +55,24 @@ class MiniPlayerConfigTest {
         assertFalse(JSONObject(MiniPlayerConfig.normalizedJson(malformed.toString()))
             .getBoolean(MiniPlayerConfig.COVER_IN_ISLAND))
     }
+
+    @Test fun hyperLightGlassDefaultsOffAndSurvivesNormalization() {
+        assertFalse(JSONObject(MiniPlayerConfig.defaultJson())
+            .getBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS))
+        val oldConfig = JSONObject().put(MiniPlayerConfig.ENABLED, true)
+        assertFalse(JSONObject(MiniPlayerConfig.normalizedJson(oldConfig.toString()))
+            .getBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS))
+
+        val optedIn = JSONObject(MiniPlayerConfig.defaultJson())
+            .put(MiniPlayerConfig.ENABLED, true)
+            .put(MiniPlayerConfig.HYPERLIGHT_GLASS, true)
+            .toString()
+        val readBack = JSONObject(MiniPlayerConfig.normalizedJson(
+            MiniPlayerConfig.normalizedJson(optedIn)))
+        assertTrue(readBack.getBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS))
+
+        val malformed = JSONObject().put(MiniPlayerConfig.HYPERLIGHT_GLASS, JSONObject())
+        assertFalse(JSONObject(MiniPlayerConfig.normalizedJson(malformed.toString()))
+            .getBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS))
+    }
 }

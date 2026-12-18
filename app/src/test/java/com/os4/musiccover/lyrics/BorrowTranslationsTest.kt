@@ -152,17 +152,6 @@ class BorrowTranslationsTest {
     }
 
     @Test
-    fun streamingPlayersAreTold() {
-        assertTrue(LyricSource.streaming("com.tencent.qqmusic"))
-        assertTrue(LyricSource.streaming("com.kugou.android.lite"))
-        assertTrue(LyricSource.streaming("com.miui.player"))
-        assertFalse(LyricSource.streaming("com.salt.music"))
-        assertFalse(LyricSource.streaming("com.maxmpz.audioplayer"))
-        assertEquals(null, LyricSource.dirForPackage("com.example.pineapple"))
-        assertEquals("am-lyrics", LyricSource.dirForPackage("com.apple.android.music"))
-    }
-
-    @Test
     fun onlyAForeignLyricIsWorthTranslating() {
         assertTrue(LyricParse.foreign(apple))
         assertTrue(LyricParse.foreign(listOf(line("Welcome to my blue shining", 0))))

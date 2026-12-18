@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 
 public class HyperLightSoftGlassClientTest {
 
@@ -85,5 +86,53 @@ public class HyperLightSoftGlassClientTest {
         assertArrayEquals(new int[]{0, 0},
                 HyperLightSoftGlassClient.tuneGlassBlurRadius(snap, 36, 500));
         assertEquals(0, HyperLightSoftGlassClient.tuneBackgroundBlurRadius(snap, 100));
+    }
+
+    @Test
+    public void theZeroAllocationBlendPathMatchesTheCloningOne() {
+        HyperLightSoftGlassClient.Snapshot snap = new HyperLightSoftGlassClient.Snapshot(
+                true, 1, 7L, 125,
+                true, true, false,
+                true, "built_in_balanced", true,
+                HyperLightSoftGlassClient.DEFAULT_SLOT_MASK,
+                new float[HyperLightSoftGlassClient.GLASS_PARAMS_SIZE],
+                HyperLightSoftGlassClient.defaultUnifiedBase(),
+                150, 80, 0xFF0D8000,
+                0.1f, 0.2f, -0.4f, 0f, 0f, 0f, 0f, 0f, 0f, -0.5f,
+                true, 0.3f, 0.48f, 0.2f, 0.3f, 0.6f, 1.0f,
+                new HyperLightSoftGlassClient.TintSpec(true, 0xFF336699, 0.5f),
+                new HyperLightSoftGlassClient.TintSpec(false, 0xFFFFFFFF, 0f),
+                null
+        );
+        int[] colors = {0x80000000, 0xFF102030, 0x00000000};
+
+        int[] cloned = HyperLightSoftGlassClient.tuneBlendColors(
+                snap, colors, HyperLightSoftGlassClient.Tint.NOTIFICATION);
+        int[] out = new int[colors.length];
+        int[] into = HyperLightSoftGlassClient.tuneBlendInto(
+                snap, colors, out, HyperLightSoftGlassClient.Tint.NOTIFICATION);
+
+        assertArrayEquals(cloned, into);
+        assertSame(out, into);
+        // The caller's array is left alone either way.
+        assertArrayEquals(new int[]{0x80000000, 0xFF102030, 0x00000000}, colors);
+
+        // An inactive tint hands the caller's array straight back, as the cloning one does.
+        HyperLightSoftGlassClient.Snapshot off = new HyperLightSoftGlassClient.Snapshot(
+                true, 1, 7L, 125,
+                true, true, false,
+                true, "", false,
+                HyperLightSoftGlassClient.DEFAULT_SLOT_MASK,
+                new float[HyperLightSoftGlassClient.GLASS_PARAMS_SIZE],
+                HyperLightSoftGlassClient.defaultUnifiedBase(),
+                100, 100, 0xFF0D8000,
+                0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, -0.5f,
+                false, 0.3f, 0.48f, 0.2f, 0.3f, 0.6f, 1.0f,
+                new HyperLightSoftGlassClient.TintSpec(false, 0xFFFFFFFF, 0f),
+                new HyperLightSoftGlassClient.TintSpec(false, 0xFFFFFFFF, 0f),
+                null
+        );
+        assertSame(colors, HyperLightSoftGlassClient.tuneBlendInto(
+                off, colors, out, HyperLightSoftGlassClient.Tint.NOTIFICATION));
     }
 }

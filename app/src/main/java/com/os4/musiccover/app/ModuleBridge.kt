@@ -149,12 +149,8 @@ object ModuleBridge {
         val aodBigClock: Boolean = !SettingSpec.AOD_SMALL.defBool,
         /** Draw each line's romanisation under it, over the translation. Off by default. */
         val lyricsRoma: Boolean = SettingSpec.LYRIC_ROMA.defBool,
-        /** Whether lyrics may be looked up on the network. On by default. */
-        val lyricsOnline: Boolean = SettingSpec.LYRIC_ONLINE.defBool,
         /** Where the lines settle in their column: 0 left, 1 centre, 2 right. */
         val lyricsAlign: Int = SettingSpec.LYRIC_ALIGN.defInt,
-        /** Enable Pad landscape split-screen layout. */
-        val padLandscape: Boolean = SettingSpec.PAD_LANDSCAPE.defBool,
         /** Pad landscape split lyrics side: 0 left (clock + notifications right), 1 right. */
         val padLyricSide: Int = SettingSpec.PAD_LYRIC_SIDE.defInt,
         /** Pad landscape lyrics alignment: 0 left, 1 center, 2 right, 3 follow normal, 4 auto. */
@@ -165,6 +161,10 @@ object ModuleBridge {
         val padLyricExpand: Boolean = SettingSpec.PAD_LYRIC_EXPAND.defBool,
         /** Allow three-finger horizontal swipe on lock screen to switch Pad lyric side. */
         val padThreeFingerSwipe: Boolean = SettingSpec.PAD_THREE_FINGER_SWIPE.defBool,
+        /** The lock screen's bottom-left corner shortcut: 0 none, 1 camera, 2 torch. */
+        val cornerLeft: Int = SettingSpec.CORNER_LEFT.defInt,
+        /** The lock screen's bottom-right corner shortcut: 0 none, 1 camera, 2 torch. */
+        val cornerRight: Int = SettingSpec.CORNER_RIGHT.defInt,
         /** The lyric band's height as a share of the room between the clock and the card. */
         val lyricFill: Float = SettingSpec.LYRIC_FILL.defFloat,
         /** Where the band sits in the height it leaves: 0 top, 0.5 centre, 1 bottom. */
@@ -623,19 +623,10 @@ object ModuleBridge {
         setting(context, SettingSpec.LYRIC_ROMA, on) {
             send(context, "lyricroma") { putExtra("on", on) }
         }
-    fun setLyricsOnline(context: Context, on: Boolean) =
-        setting(context, SettingSpec.LYRIC_ONLINE, on) {
-            send(context, "lyriconline") { putExtra("on", on) }
-        }
 
     fun setLyricsAlign(context: Context, mode: Int) =
         setting(context, SettingSpec.LYRIC_ALIGN, mode) {
             send(context, "lyricalign") { putExtra("v", mode) }
-        }
-
-    fun setPadLandscape(context: Context, on: Boolean) =
-        setting(context, SettingSpec.PAD_LANDSCAPE, on) {
-            send(context, "padlandscape") { putExtra("on", on) }
         }
 
     fun setPadLyricSide(context: Context, side: Int) =
@@ -661,6 +652,16 @@ object ModuleBridge {
     fun setPadThreeFingerSwipe(context: Context, on: Boolean) =
         setting(context, SettingSpec.PAD_THREE_FINGER_SWIPE, on) {
             send(context, "padthreefingerswipe") { putExtra("on", on) }
+        }
+
+    fun setCornerLeft(context: Context, kind: Int) =
+        setting(context, SettingSpec.CORNER_LEFT, kind) {
+            send(context, "cornerleft") { putExtra("v", kind) }
+        }
+
+    fun setCornerRight(context: Context, kind: Int) =
+        setting(context, SettingSpec.CORNER_RIGHT, kind) {
+            send(context, "cornerright") { putExtra("v", kind) }
         }
 
     /** LyricAppearance's JSON; the module parses and validates it. */
@@ -1221,14 +1222,14 @@ object ModuleBridge {
             // is wanted, so the answer is inverted here (see State.aodBigClock).
             aodBigClock = !b.bool(SettingSpec.AOD_SMALL),
             lyricsRoma = b.bool(SettingSpec.LYRIC_ROMA),
-            lyricsOnline = b.bool(SettingSpec.LYRIC_ONLINE),
             lyricsAlign = b.int(SettingSpec.LYRIC_ALIGN),
-            padLandscape = b.bool(SettingSpec.PAD_LANDSCAPE),
             padLyricSide = b.int(SettingSpec.PAD_LYRIC_SIDE),
             padLyricAlign = b.int(SettingSpec.PAD_LYRIC_ALIGN),
             padCoverPos = b.int(SettingSpec.PAD_COVER_POS),
             padLyricExpand = b.bool(SettingSpec.PAD_LYRIC_EXPAND),
             padThreeFingerSwipe = b.bool(SettingSpec.PAD_THREE_FINGER_SWIPE),
+            cornerLeft = b.int(SettingSpec.CORNER_LEFT),
+            cornerRight = b.int(SettingSpec.CORNER_RIGHT),
             lyricFill = b.real(SettingSpec.LYRIC_FILL),
             lyricPos = b.real(SettingSpec.LYRIC_POS),
             lyricSideDp = b.real(SettingSpec.LYRIC_SIDE),

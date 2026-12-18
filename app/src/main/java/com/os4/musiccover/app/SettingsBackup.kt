@@ -35,14 +35,14 @@ object SettingsBackup {
     private const val KEY_LYRICS_TRANS = "lyricsTranslation"
     private const val KEY_AOD_BIG_CLOCK = "aodBigClock"
     private const val KEY_LYRICS_ROMA = "lyricsRomanisation"
-    private const val KEY_LYRICS_ONLINE = "lyricsOnline"
     private const val KEY_LYRICS_ALIGN = "lyricsAlignment"
-    private const val KEY_PAD_LANDSCAPE = "padLandscape"
     private const val KEY_PAD_LYRIC_SIDE = "padLyricSide"
     private const val KEY_PAD_LYRIC_ALIGN = "padLyricAlign"
     private const val KEY_PAD_COVER_POS = "padCoverPos"
     private const val KEY_PAD_LYRIC_EXPAND = "padLyricExpand"
     private const val KEY_PAD_THREE_FINGER_SWIPE = "padThreeFingerSwipe"
+    private const val KEY_CORNER_LEFT = "cornerLeft"
+    private const val KEY_CORNER_RIGHT = "cornerRight"
     private const val KEY_LYRICS_SIZE = "lyricsSize"
     private const val KEY_LYRICS_BG_SIZE = "lyricsBackingSize"
     private const val KEY_LYRICS_TRANS_SIZE = "lyricsTranslationSize"
@@ -90,14 +90,14 @@ object SettingsBackup {
             json.put(KEY_LYRICS_TRANS, module.lyricsTrans)
             json.put(KEY_AOD_BIG_CLOCK, module.aodBigClock)
             json.put(KEY_LYRICS_ROMA, module.lyricsRoma)
-            json.put(KEY_LYRICS_ONLINE, module.lyricsOnline)
             json.put(KEY_LYRICS_ALIGN, module.lyricsAlign)
-            json.put(KEY_PAD_LANDSCAPE, module.padLandscape)
             json.put(KEY_PAD_LYRIC_SIDE, module.padLyricSide)
             json.put(KEY_PAD_LYRIC_ALIGN, module.padLyricAlign)
             json.put(KEY_PAD_COVER_POS, module.padCoverPos)
             json.put(KEY_PAD_LYRIC_EXPAND, module.padLyricExpand)
             json.put(KEY_PAD_THREE_FINGER_SWIPE, module.padThreeFingerSwipe)
+            json.put(KEY_CORNER_LEFT, module.cornerLeft)
+            json.put(KEY_CORNER_RIGHT, module.cornerRight)
             json.put(KEY_LYRICS_SIZE, module.lyricSizeSp.toDouble())
             json.put(KEY_LYRICS_BG_SIZE, module.lyricBgSizeSp.toDouble())
             json.put(KEY_LYRICS_TRANS_SIZE, module.lyricTransSizeSp.toDouble())
@@ -187,14 +187,8 @@ object SettingsBackup {
             if (obj.has(KEY_LYRICS_ROMA)) {
                 ModuleBridge.setLyricsRoma(context, obj.getBoolean(KEY_LYRICS_ROMA))
             }
-            if (obj.has(KEY_LYRICS_ONLINE)) {
-                ModuleBridge.setLyricsOnline(context, obj.getBoolean(KEY_LYRICS_ONLINE))
-            }
             if (obj.has(KEY_LYRICS_ALIGN)) {
                 ModuleBridge.setLyricsAlign(context, obj.getInt(KEY_LYRICS_ALIGN))
-            }
-            if (obj.has(KEY_PAD_LANDSCAPE)) {
-                ModuleBridge.setPadLandscape(context, obj.getBoolean(KEY_PAD_LANDSCAPE))
             }
             if (obj.has(KEY_PAD_LYRIC_SIDE)) {
                 ModuleBridge.setPadLyricSide(context, obj.getInt(KEY_PAD_LYRIC_SIDE))
@@ -213,6 +207,12 @@ object SettingsBackup {
                     context,
                     obj.getBoolean(KEY_PAD_THREE_FINGER_SWIPE),
                 )
+            }
+            if (obj.has(KEY_CORNER_LEFT)) {
+                ModuleBridge.setCornerLeft(context, obj.getInt(KEY_CORNER_LEFT))
+            }
+            if (obj.has(KEY_CORNER_RIGHT)) {
+                ModuleBridge.setCornerRight(context, obj.getInt(KEY_CORNER_RIGHT))
             }
             if (obj.has(KEY_LYRICS_SIZE)) {
                 ModuleBridge.setLyricStyle(context, "size", obj.getDouble(KEY_LYRICS_SIZE).toFloat())

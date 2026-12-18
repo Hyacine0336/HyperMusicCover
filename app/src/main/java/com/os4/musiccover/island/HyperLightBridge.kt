@@ -24,8 +24,18 @@ internal object HyperLightBridge {
     private val dressBuf = FloatArray(HyperLightSoftGlassClient.GLASS_PARAMS_SIZE)
     private val aodBuf = FloatArray(HyperLightSoftGlassClient.GLASS_PARAMS_SIZE)
 
+    /** Scratch for the AOD frame's blend colours, grown once to the longest the OEM hands over. */
+    private var aodBlendBuf = IntArray(0)
+
     /** Layout listeners attached to views whose size was 0 at dress time or changes dynamically. */
     private val layoutListeners = WeakHashMap<View, View.OnLayoutChangeListener>()
+
+    /**
+     * The views HyperLight is dressing right now. [applyAodFrame] leaves every other view to the
+     * system material: it runs over all dressed views, including ones that fell back to
+     * [IslandMaterial.replay], and taking one over mid-dim would leave it half-managed.
+     */
+    private val managed = java.util.Collections.newSetFromMap(WeakHashMap<View, Boolean>())
 
     /** Starts or stops the HyperLight SFG client according to the user's switch. */
     fun syncEnabled(context: Context, wantEnabled: Boolean, onChanged: () -> Unit) {
@@ -59,11 +69,11 @@ internal object HyperLightBridge {
         }
     }
 
-    /** True when user opted in AND HyperLight 1.2.5+ SFG API reports soft or liquid glass active. */
+    /** True when user opted in AND HyperLight 1.2.5+ SFG API reports soft glass active. */
     fun isActive(): Boolean {
         if (!enabled) return false
         val s = client?.snapshot ?: return false
-        return s.available && (s.softGlassEnabled || s.liquidGlassEnabled)
+        return s.available && s.softGlassEnabled
     }
 
     fun revision(): Long = client?.snapshot?.revision ?: -1L
@@ -80,7 +90,7 @@ internal object HyperLightBridge {
     }
 
     /**
-     * Applies HyperLight SFG / LiquidGlass parameters to a lock screen island [view] and tunes its
+     * Applies HyperLight SFG soft glass parameters to a lock screen island [view] and tunes its
      * blur [container] radius. Returns true when HyperLight took over dressing; returns false when
      * HyperLight is unavailable or disabled so the caller can fall back to [IslandMaterial.replay].
      */
@@ -98,7 +108,7 @@ internal object HyperLightBridge {
     ): Boolean {
         val c = client ?: return false
         val s = c.snapshot
-        if (!enabled || !s.available || (!s.softGlassEnabled && !s.liquidGlassEnabled)) {
+        if (!enabled || !s.available || !s.softGlassEnabled) {
             return false
         }
         val scene = if (fullAod && dozeAmount >= 0.99f) {
@@ -150,6 +160,7 @@ internal object HyperLightBridge {
             blend,
             true,
         )
+        managed.add(view)
         watchLayoutForSdf(view)
         return true
     }
@@ -162,9 +173,10 @@ internal object HyperLightBridge {
         dozeAmount: Float,
         isLightWallpaper: Boolean,
     ): Boolean {
+        if (!managed.contains(view)) return false
         val c = client ?: return false
         val s = c.snapshot
-        if (!enabled || !s.available || (!s.softGlassEnabled && !s.liquidGlassEnabled)) {
+        if (!enabled || !s.available || !s.softGlassEnabled) {
             return false
         }
         c.tuneInto(
@@ -176,8 +188,9 @@ internal object HyperLightBridge {
             isLightWallpaper,
             true,
         )
-        val blend = rawBlendColors?.let {
-            c.tuneBlendColors(it, HyperLightSoftGlassClient.Tint.NOTIFICATION)
+        val blend = rawBlendColors?.let { src ->
+            if (aodBlendBuf.size < src.size) aodBlendBuf = IntArray(src.size)
+            c.tuneBlendInto(src, aodBlendBuf, HyperLightSoftGlassClient.Tint.NOTIFICATION)
         }
         HyperLightSoftGlassClient.applyGlassParamsOnly(view, aodBuf, blend)
         return true
@@ -202,6 +215,7 @@ internal object HyperLightBridge {
 
     /** Removes HyperLight external-managed marker and layout watcher when reverting to system material. */
     fun clearView(view: View, container: View?) {
+        managed.remove(view)
         layoutListeners.remove(view)?.let { l ->
             runCatching { Gen.unlayoutChange(view, l) }
         }
@@ -224,6 +238,7 @@ internal object HyperLightBridge {
             runCatching { Gen.unlayoutChange(v, l) }
         }
         layoutListeners.clear()
+        managed.clear()
         stopClient()
         enabled = false
         changeCallback = null

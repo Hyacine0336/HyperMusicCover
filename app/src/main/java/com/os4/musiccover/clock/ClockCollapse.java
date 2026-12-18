@@ -298,12 +298,12 @@ public final class ClockCollapse {
 
     /**
      * Whether Pad landscape split layout (pure lyrics on one half, big clock + notifications on
-     * the opposite half) is active. Gated by the user's Pad landscape switch, scoped to music
-     * cover mode, and latched across EXIT.
+     * the opposite half) is active. Decided by the display alone, scoped to music cover mode, and
+     * latched across EXIT.
      */
     public static boolean padSplit() {
         if (sPhase == Phase.EXIT) return sPadSplitOnExit;
-        return Settings.PAD_LANDSCAPE.on() && padLandscape() && LockHold.coverOwnedOnly();
+        return padLandscape() && LockHold.coverOwnedOnly();
     }
 
     /** Whether Pad landscape split mode puts pure lyrics on the right half (false = left). */
@@ -659,7 +659,7 @@ public final class ClockCollapse {
         sAodHoldPending = false;
         sAodLateHeld = false;
         sPadSplitOnExit = false;
-        boolean padSplit = Settings.PAD_LANDSCAPE.on() && padLandscape() && LockHold.coverOwnedOnly();
+        boolean padSplit = padLandscape() && LockHold.coverOwnedOnly();
         sLastPadSplit = padSplit;
         if (wake) {
             sWaking = false;

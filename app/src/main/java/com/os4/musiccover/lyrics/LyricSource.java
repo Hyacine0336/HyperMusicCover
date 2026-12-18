@@ -604,85 +604,6 @@ public final class LyricSource {
     }
 
     /**
-     * The one directory this player's ids belong in.
-     *
-     * One, not a list to work through. An id is only meaningful inside its own platform's
-     * namespace, and the package says which platform that is - Apple Music publishes an Apple
-     * store id, a NetEase client a NetEase id. Asking the other directories for it cannot
-     * succeed on purpose and can succeed by accident: the numbers are plain integers in the same
-     * range, so a collision returns a real, well-formed, completely unrelated song's lyrics with
-     * nothing to mark them as wrong. Silently wrong beats nothing only in a bug report.
-     *
-     * It was a list, and the cost was not only the risk: three directories meant three rounds of
-     * racing four mirrors each, every one of them a guaranteed miss for the two wrong ones, and
-     * the fallback below did not even start until they had all finished. That is the "lyrics take
-     * a while to turn up" this fixed.
-     */
-    private static String dirFor(MediaController c) {
-        return dirForPackage(c == null ? "" : c.getPackageName());
-    }
-
-    /**
-     * The players that play from a catalogue: what they play is that catalogue's recording, so a
-     * file on this phone is not read for them even when it has the better lyric - only when
-     * nothing else had one at all (a song uploaded to a cloud drive, say). Every player not
-     * here is taken to play files and is read the other way round, the file first. Listed this
-     * way because these are the few, and the file players many. Mi Music and the other phone
-     * makers' players play both and count as these.
-     */
-    private static final String[] STREAMING = {
-            "com.tencent.qqmusic", "com.netease.cloudmusic", "com.kugou", "cn.kuwo",
-            "com.luna.music", "cn.wenyu.bodian", "cmccwm.mobilemusic", "com.apple.android.music",
-            "com.spotify.music", "com.google.android.apps.youtube.music",
-            "com.google.android.youtube", "tv.danmaku.bili", "com.bilibili", "com.miui.player",
-            "com.huawei.music", "com.heytap.music", "com.android.bbkmusic", "com.amazon.mp3",
-            "deezer.android.app", "com.aspiro.tidal", "com.soundcloud.android",
-    };
-
-    static boolean streaming(String pkg) {
-        if (pkg == null) return false;
-        if (pkg.contains("meilox")) return true;
-        for (String p : STREAMING) {
-            if (pkg.startsWith(p)) return true;
-        }
-        return false;
-    }
-
-    /** The same by package name, for a caller holding a queue rather than a session. */
-    public static String dirForPackage(String pkg) {
-        if (pkg == null) {
-            return null;
-        }
-        // By the package itself, not by a word in it: "apple" was found in any package that
-        // had it, and a player's ids looked up in another platform's directory come back as a
-        // well-formed lyric of some other song (see below).
-        if (pkg.startsWith("com.apple.android.music")) {
-            return "am-lyrics";
-        }
-        if (pkg.startsWith("com.spotify.music")) {
-            return "spotify-lyrics";
-        }
-        if (pkg.startsWith("com.tencent.qqmusic")) {
-            return "qq-lyrics";
-        }
-        // MeiLoX is a NetEase client under its own name and publishes NetEase ids - measured,
-        // not assumed: MEDIA_ID 2717588324 with cover art from p2.music.126.net.
-        if (pkg.startsWith("com.netease.cloudmusic") || pkg.contains("meilox")) {
-            return "ncm-lyrics";
-        }
-        // Everyone else: no directory, so the database is not asked at all.
-        //
-        // The database has four directories and they are four platforms' id spaces. A player
-        // outside them - Kugou, Qishui, Salt, Mi Music - publishes ids that mean nothing in any
-        // of them, so a lookup is a wasted request at best and a wrong song at worst: the ids
-        // are plain integers in overlapping ranges, and a collision returns a real, well-formed,
-        // unrelated lyric with nothing about it to look wrong. Falling back to ncm-lyrics for
-        // unknown packages did exactly that. These players go to the by-name route, which is
-        // where they were always going to end up.
-        return null;
-    }
-
-    /**
      * Every mirror is asked at once and the first one to have the file wins.
      *
      * Not a chain, which is what this started as and what the log showed the cost of: raw timed
@@ -750,96 +671,9 @@ public final class LyricSource {
      */
     private static volatile int sLoadGen;
 
-    /**
-     * The same, for a lookup nobody is waiting for yet.
-     *
-     * Counted downwards so the two never collide: a real lookup's generation is always positive
-     * and a prefetch's always negative. They have to be separate numbers rather than one, because
-     * a prefetch outlives exactly the event that ends a real lookup - the track change it was
-     * fetched in anticipation of - and a shared counter would cancel every prefetch at the moment
-     * it became the answer.
-     */
-    private static volatile int sWarmGen;
-
     /** Whether a newer lookup has started, i.e. nothing this one finds will be shown. */
     private static boolean superseded(int gen) {
-        return gen < 0 ? gen != sWarmGen : gen != sLoadGen;
-    }
-
-    /**
-     * What a prefetch has already been told about a directory and id.
-     *
-     * Keyed the way the request is, not the way a track is: a queue item and the session that
-     * later reports the same track agree on the platform id and on nothing else reliably, so the
-     * id is the only thing both halves can be keyed on. Misses are kept as well as hits - a
-     * prefetch that proved the song is not in the database saves the real lookup the same four
-     * mirrors it would have raced to learn that.
-     */
-    private static final int WARM_MAX = 8;
-    private static final java.util.LinkedHashMap<String, Answer> WARM =
-            new java.util.LinkedHashMap<String, Answer>(WARM_MAX + 1, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(java.util.Map.Entry<String, Answer> e) {
-                    return size() > WARM_MAX;
-                }
-            };
-
-    /**
-     * Fetches a track that has not been asked for yet, into the caches the real lookup reads.
-     *
-     * Nothing here is handed to anyone: both halves write into a cache and the lookup that
-     * follows the track change finds them there by its own ordinary route. That is the whole
-     * point - the prediction can be wrong, and a wrong one then costs a cache entry nobody ever
-     * looks up rather than a lyric on the wrong song.
-     *
-     * Blocking, and called on a thread of its own: the mirrors take seconds when they take
-     * anything, and the artwork prefetch shares neither the thread nor the wait.
-     */
-    public static void warm(String id, String dir, String title, String artist) {
-        if (!Settings.LYRIC_ONLINE.on()) return;
-        final int gen = --sWarmGen;
-        if (id != null && dir != null) {
-            String key = dir + '/' + id;
-            boolean have;
-            synchronized (WARM) {
-                have = WARM.containsKey(key);
-            }
-            if (!have) {
-                Answer a = fetch(gen, dir, id);
-                if (a.status != UNREACHABLE) {
-                    synchronized (WARM) {
-                        WARM.put(key, a);
-                    }
-                    Xp.log("[MCLyric] warmed " + key + ": "
-                            + (a.status == FOUND ? a.body.length() + " chars" : "not there"));
-                }
-            }
-        }
-        // Only the search, and only into NcmLyrics' own cache - the real lookup reads it there.
-        // Not the whole by-name lookup: choosing between the results needs the duration, which a
-        // queue item does not carry, and a choice made without one can land on another recording
-        // of the same song. The search does not need it, so the search is what is done early.
-        if (title != null) {
-            NcmLyrics.warmSearch(title, artist);
-        }
-    }
-
-    /** For op queue: what the database half of reading ahead is holding. */
-    public static String describeWarm() {
-        synchronized (WARM) {
-            int found = 0;
-            for (Answer a : WARM.values()) {
-                if (a.status == FOUND) found++;
-            }
-            return "warmed=" + WARM.size() + "(" + found + " present)";
-        }
-    }
-
-    /** A prefetched answer for this directory and id, or null when there is none. */
-    private static Answer warmed(String dir, String id) {
-        synchronized (WARM) {
-            return WARM.get(dir + '/' + id);
-        }
+        return gen != sLoadGen;
     }
 
     /**
@@ -888,343 +722,44 @@ public final class LyricSource {
         // Not lyricInfoOf: at a track change the field routinely still holds the song before
         // this one, and believing it is what cost five songs their lyrics. See infoFor().
         final String info = infoFor(c);
-        final String dir = dirFor(c);
-        // An id is only worth having when there is a directory it belongs to; without one it
-        // cannot be looked up anywhere, and pretending otherwise is how a lookup lands in the
-        // wrong platform's id space.
-        final String id = dir == null ? null : idOf(c);
-        final NcmLyrics.Query q = NcmLyrics.queryOf(c);
-        // Claimed before the early return below as well: a track with nothing to read from is
-        // still a track change, and leaving the previous song's lookup live would let its
-        // requests go on holding pool threads for a song nobody is listening to.
-        final int gen = ++sLoadGen;
-        // Held now, on the caller's thread, because the worker below has no way to reach one.
-        final android.content.Context ctx = Main.sAppCtx;
         final MediaController controller = c;
-        // Read once: a switch flipped mid-lookup starts a lookup of its own (LockLyrics.setOnline).
-        final boolean online = Settings.LYRIC_ONLINE.on();
-        if (info == null && id == null && q == null && ctx == null) {
-            Xp.log("[MCLyric] " + pkg + " publishes neither lyricInfo, a song id, nor a name");
-            onMain(cb, java.util.Collections.<LyricLine>emptyList(),
-                    "nothing to read from " + pkg, SRC_NONE);
-            return;
-        }
         Gen.thread("MCLyricSource", new Runnable() {
             @Override
             public void run() {
                 Rows r = new Rows();
-                // A player of files is playing a file on this phone, and its lyric is the one
-                // the person keeps with it: read first, and kept over whatever the session or a
-                // module has, word-timed or not (#64 - a module's lyric was taking Salt's place).
-                // A streaming player's song is its catalogue's recording, which a file of the
-                // same name need not be; it reads the file only once everything else is empty.
-                boolean files = !streaming(pkg);
-                if (files) {
-                    local(ctx, controller, r);
-                    dropUntimed(r);
-                }
-                // The sources after it, best first, each one asked only because the one before
-                // it came up empty. Every step falls through rather than stopping, which is the
+                // The three sources, best first, each one asked only because the one before it
+                // came up empty. Every step falls through rather than stopping, which is the
                 // whole shape of this: a source that is present but useless - a provider module
-                // that wrote a lyricInfo it could not fill, an id the database does not have -
-                // used to end the search, and the song played on with nothing on screen while a
-                // perfectly good answer sat one step further down.
-                if (r.lines.isEmpty() && info != null) {
-                    session(info, r);
-                }
-                // The bridge, when the session had nothing. Same standing as the session's own
-                // payload and for the same reason - both are the player's lyric, handed over by
-                // whoever managed to reach it.
+                // that wrote a lyricInfo it could not fill - used to end the search, and the
+                // song played on with nothing on screen while a perfectly good answer sat one
+                // step further down.
+                //
+                // Both bridges are reads of memory: a device with neither installed answers
+                // nothing and costs nothing, so they sit here unconditionally. They come first
+                // because they are the player's own lyric handed over by whoever managed to reach
+                // it, and because the session's payload is the one a track change leaves stale.
+                superlyric(controller, r);
                 if (r.lines.isEmpty()) {
                     lyricon(controller, r);
                 }
-                // The other bridge, after the Lyricon one: same standing, same memory-read cost.
-                if (r.lines.isEmpty()) {
-                    superlyric(controller, r);
+                if (r.lines.isEmpty() && info != null) {
+                    session(info, r);
                 }
-                // A placeholder from either of those two says only that whoever filled it had no
-                // lyric - MeiloX's bridge sends one line of "纯音乐" for a song it has none for -
-                // not that the song has no words. Dropped, and the search goes on: taken as a
-                // catalogue's verdict it stopped a streaming player's .lrc being read (花海,
-                // 2026-10-22). A file player's own file saying so is still believed, below.
+                // A placeholder from any of those says only that whoever filled it had no lyric -
+                // MeiloX's bridge sends one line of "纯音乐" for a song it has none for - not
+                // that the song has no words. Dropped, and an untimed copy with it.
                 if (r.source == SRC_LYRIC_INFO || r.source == SRC_LYRICON
                         || r.source == SRC_SUPERLYRIC) {
                     dropPlaceholder(r);
                     dropUntimed(r);
                 }
-                if (r.lines.isEmpty() && online && (id != null || q != null)) {
-                    race(gen, pkg, ctx, id, dir, q, r);
-                }
-                // A catalogue that places the song and answers that it is instrumental has
-                // answered: the song has no words, and the next catalogue is not asked for some.
-                boolean instrumental = dropPlaceholder(r);
-                dropUntimed(r);
-                // The other two catalogues, in order, and only for a song the first three could
-                // not place. Sequential rather than raced: this is the slow path by definition,
-                // nothing above it is still running by the time it starts, and a song that
-                // already works never reaches it, so what it costs is paid only by songs that
-                // would otherwise show nothing at all.
-                if (r.lines.isEmpty() && online && q != null && !instrumental) {
-                    web(pkg, q, r);
-                    instrumental = dropPlaceholder(r);
-                    dropUntimed(r);
-                }
-                // The file, for a streaming player, when nothing else had the song - and not
-                // when a catalogue placed it and said it has no words.
-                if (r.lines.isEmpty() && !files && !instrumental) {
-                    local(ctx, controller, r);
-                    dropUntimed(r);
-                }
                 // A translation left on the line itself by its tag writer (#95) is hung on the
-                // line before anything reads it: borrow() must see it and not go and fetch a
-                // second one, and the layout must draw it as a translation.
+                // line before the layout reads it.
                 r.lines = LyricParse.splitInlineTranslations(r.lines);
                 Xp.log("[MCLyric] " + pkg + " -> " + r.why);
                 onMain(cb, r.lines, r.why, r.source);
-                // Extra to the answer already sent, so nothing in it is worth a thread - and an
-                // uncaught throw on this one takes SystemUI with it.
-                if (!online) return;
-                try {
-                    borrow(gen, pkg, ctx, id, dir, q, r, cb);
-                } catch (Throwable t) {
-                    Xp.w("[MCLyric] borrowing a translation failed: " + t);
-                }
             }
         });
-    }
-
-    /**
-     * A lyric with no translation or no romanisation, given one out of another copy of the song -
-     * delivered as a second answer to the same lookup, once the first is already on screen.
-     *
-     * Whatever answered keeps its words and timing - the player's, the file's, the database's,
-     * a catalogue's - and only the translations and romanisations are taken from the other copy
-     * (LyricParse.borrow). Apple Music's lyric has no translation for most Japanese and English
-     * songs (#62); a file saved without one has none, nor does KuGou for many Japanese songs,
-     * and a romanisation is missing more often than not (#64). A translation is asked for when
-     * its switch is on, no line has one and the words are not Chinese; a romanisation when its
-     * switch is on, no line has one and the words are not in Latin letters - Chinese included,
-     * for a Cantonese song's jyutping. Never from the source that answered: it has just said it
-     * has none. Nothing is sent when nothing is found, and a newer lookup ends it like any other.
-     */
-    private static void borrow(int gen, String pkg, android.content.Context ctx, String id,
-                               String dir, NcmLyrics.Query q, Rows r, Callback cb) {
-        if (r.lines.isEmpty() || (id == null && q == null) || superseded(gen)) return;
-        boolean hasTrans = false;
-        boolean hasRoma = false;
-        for (LyricLine l : r.lines) {
-            hasTrans |= l.translation != null;
-            hasRoma |= l.roma != null;
-        }
-        boolean[] want = {
-                Settings.LYRIC_TRANS.on() && !hasTrans && LyricParse.foreign(r.lines),
-                Settings.LYRIC_ROMA.on() && !hasRoma && LyricParse.romanisable(r.lines),
-        };
-        if (!want[0] && !want[1]) return;
-        final int own = r.source;
-        // The lenders in the order their copies are preferred: the database and the hub (by id,
-        // hand-checked), the first two catalogues - all at once - then one search by a sung line,
-        // and only then the slow catalogues one after another. In the other order a song the
-        // line search finds at once waited out the slow route first - 11s for TIMELESS POWER
-        // (2026-10-06).
-        List<Lender> first = new ArrayList<>();
-        if (id != null && own != SRC_DATABASE) first.add(Lender.database(gen, id, dir));
-        if (id != null && own != SRC_HUB && TtmlHub.kindOf(dir) != null) {
-            first.add(Lender.hub(ctx, id, dir));
-        }
-        List<OnlineLyrics.Src> rest = new ArrayList<>();
-        if (q != null) {
-            // Not LrcLib: a plain LRC, never with a translation or a romanisation in it.
-            for (OnlineLyrics.Src s : OnlineLyrics.order(pkg)) {
-                if (OnlineLyrics.sourceOf(s) != own && s != OnlineLyrics.Src.LRCLIB) rest.add(s);
-            }
-            for (int i = 0; i < 2 && !rest.isEmpty(); i++) {
-                first.add(Lender.catalogue(rest.remove(0), q));
-            }
-        }
-        Borrowed b = new Borrowed(r.lines);
-        lendAll(gen, first, b, want);
-        // The rest only for a song none of those placed. One that placed it and had nothing to
-        // lend is a song with none to be had: the catalogues after it are no likelier to.
-        if ((want[0] || want[1]) && !b.placed) {
-            // By name the song was not there, or not this song: Apple renames Japanese songs
-            // into romaji and Chinese for its storefront here. Its own words are in hand, so they
-            // are asked instead (NcmLyrics.byLyric) - the line of ours most worth searching for.
-            String line = own == SRC_NETEASE ? null : searchLine(r.lines);
-            if (line != null && !superseded(gen)) {
-                NcmLyrics.Found f = NcmLyrics.byLyric(line, q == null ? 0L : q.durationMs);
-                if (f != null) {
-                    b.lend(LyricParse.parse(f.body, f.translation, f.roma),
-                            "NetEase " + f.id + " found by the line \"" + line + "\"", want);
-                }
-            }
-        }
-        for (int i = 0; i < rest.size() && (want[0] || want[1]) && !b.placed
-                && !superseded(gen); i++) {
-            Lender l = Lender.catalogue(rest.get(i), q);
-            l.run();
-            b.lend(l.lines, l.why, want);
-        }
-        if (superseded(gen)) return;
-        if (b.lines == r.lines) {
-            Xp.log("[MCLyric] " + pkg + ": nothing to borrow: " + b.why);
-            return;
-        }
-        String why = r.why + " + " + b.why;
-        Xp.log("[MCLyric] " + pkg + " -> " + why);
-        onMain(cb, b.lines, why, r.source);
-    }
-
-    /** The lines as borrowing has left them so far, and the account of what each lender gave. */
-    private static final class Borrowed {
-        List<LyricLine> lines;
-        String why = null;
-        /** Some lender had this song, whether or not it had what was wanted. */
-        boolean placed;
-
-        Borrowed(List<LyricLine> lines) {
-            this.lines = lines;
-        }
-
-        /** What `other` has of what is still wanted, taken; want is crossed off as it is. */
-        void lend(List<LyricLine> other, String from, boolean[] want) {
-            if (other == null || other.isEmpty() || !(want[0] || want[1])) return;
-            LyricParse.Lent l = LyricParse.borrow(lines, other, want[0], want[1]);
-            placed |= l.matched;
-            String got = l.translations > 0 && l.romas > 0 ? "translation and romanisation"
-                    : l.translations > 0 ? "translation" : l.romas > 0 ? "romanisation" : null;
-            why = join(why, got == null ? "not from " + from + " (" + l.why + ")"
-                    : got + " from " + from + " (" + l.why + ")");
-            if (got == null) return;
-            lines = l.lines;
-            if (l.translations > 0) want[0] = false;
-            if (l.romas > 0) want[1] = false;
-        }
-    }
-
-    /**
-     * The first lenders, all asked at once and lent from in their order: each is waited for
-     * while it is the best one left, so a slow database still beats a quick catalogue, and the
-     * wait ends as soon as nothing more is wanted.
-     */
-    private static void lendAll(int gen, final List<Lender> lenders, Borrowed b, boolean[] want) {
-        if (lenders.isEmpty()) return;
-        final BlockingQueue<Integer> done = new LinkedBlockingQueue<>();
-        for (int i = 0; i < lenders.size(); i++) {
-            final int slot = i;
-            Gen.thread("MCLyricLend", new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        lenders.get(slot).run();
-                    } finally {
-                        done.offer(slot);
-                    }
-                }
-            }, () -> done.offer(slot));
-        }
-        boolean[] finished = new boolean[lenders.size()];
-        int next = 0;
-        long deadline = android.os.SystemClock.uptimeMillis() + RACE_BUDGET_MS;
-        while (next < lenders.size() && (want[0] || want[1])) {
-            if (finished[next]) {
-                if (superseded(gen)) return;
-                Lender l = lenders.get(next++);
-                b.lend(l.lines, l.why, want);
-                continue;
-            }
-            long left = deadline - android.os.SystemClock.uptimeMillis();
-            Integer slot = null;
-            try {
-                if (left > 0) slot = done.poll(left, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            if (slot == null) {
-                // Out of time for the one in line: the ones after it that did answer still lend.
-                for (int i = next + 1; i < lenders.size(); i++) {
-                    if (finished[i] && (want[0] || want[1])) {
-                        b.lend(lenders.get(i).lines, lenders.get(i).why, want);
-                    }
-                }
-                return;
-            }
-            finished[slot] = true;
-        }
-    }
-
-    /** One copy of the song to borrow from, fetched when run. */
-    private abstract static class Lender {
-        List<LyricLine> lines;
-        String why = "nothing";
-
-        abstract void fetch();
-
-        final void run() {
-            try {
-                fetch();
-            } catch (Throwable t) {
-                why = "error: " + t;
-            }
-        }
-
-        static Lender database(final int gen, final String id, final String dir) {
-            return new Lender() {
-                @Override
-                void fetch() {
-                    Rows r = new Rows();
-                    LyricSource.database(gen, id, dir, r);
-                    lines = r.lines;
-                    why = r.why;
-                }
-            };
-        }
-
-        static Lender hub(final android.content.Context ctx, final String id, final String dir) {
-            return new Lender() {
-                @Override
-                void fetch() {
-                    Rows r = new Rows();
-                    LyricSource.hub(ctx, id, dir, r);
-                    lines = r.lines;
-                    why = r.why;
-                }
-            };
-        }
-
-        static Lender catalogue(final OnlineLyrics.Src src, final NcmLyrics.Query q) {
-            return new Lender() {
-                @Override
-                void fetch() {
-                    OnlineLyrics.Found f = OnlineLyrics.ask(src, q);
-                    why = f == null ? "no match on " + src : f.who() + " " + f.id;
-                    lines = f == null ? null : LyricParse.parse(f.body, f.translation, f.roma);
-                }
-            };
-        }
-    }
-
-    /**
-     * The line of a lyric most worth searching the words for: the longest of its first two
-     * thirds, where the verses are rather than the credits or the repeated chorus at the end,
-     * and at least eight letters long, or null.
-     */
-    private static String searchLine(List<LyricLine> lines) {
-        String best = null;
-        int bestLen = 7;
-        int end = Math.max(1, lines.size() * 2 / 3);
-        for (int i = 0; i < end && i < lines.size(); i++) {
-            String t = lines.get(i).text.trim();
-            int len = 0;
-            for (int k = 0; k < t.length(); k++) {
-                if (Character.isLetterOrDigit(t.charAt(k))) len++;
-            }
-            if (len > bestLen) {
-                bestLen = len;
-                best = t;
-            }
-        }
-        return best;
     }
 
     /** Lines and the one-line account of where they came from, filled in by one source. */
@@ -1247,116 +782,6 @@ public final class LyricSource {
      * enough to prefer it when it is there, and nothing like long enough to wait out a miss.
      */
     private static final long DATABASE_GRACE_MS = 400L;
-
-    /**
-     * Both routes at once, the better one preferred but not waited out.
-     *
-     * These used to run in order, and that is what made the lyrics late: a player that publishes
-     * an id - Apple Music does - spent the database's full miss before the fallback was even
-     * started, and the fallback is the one that actually had the song. Run together, a miss on
-     * one costs nothing on the other.
-     */
-    private static void race(final int gen, final String pkg, final android.content.Context ctx,
-                             final String id, final String dir,
-                             final NcmLyrics.Query q, Rows out) {
-        final Rows db = new Rows();
-        final Rows ncm = new Rows();
-        final Rows hub = new Rows();
-        // Tags rather than the rows themselves: a row says nothing about which route produced it
-        // once that route has come up empty, and "which one just finished" is the whole question.
-        final BlockingQueue<Integer> done = new LinkedBlockingQueue<>();
-        int pending = 0;
-        if (id != null) {
-            pending++;
-            Gen.thread("MCLyricDb", new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        database(gen, id, dir, db);
-                    } finally {
-                        done.offer(1);
-                    }
-                }
-            }, () -> done.offer(1));
-        }
-        // The TTML Hub beside the database: the same kind of file, keyed by the same ids.
-        if (id != null && TtmlHub.kindOf(dir) != null) {
-            pending++;
-            Gen.thread("MCLyricHub", new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        hub(ctx, id, dir, hub);
-                    } finally {
-                        done.offer(3);
-                    }
-                }
-            }, () -> done.offer(3));
-        }
-        if (q != null) {
-            pending++;
-            Gen.thread("MCLyricNcm", new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        online(pkg, q, ncm);
-                    } finally {
-                        done.offer(2);
-                    }
-                }
-            }, () -> done.offer(2));
-        }
-        boolean haveNcm = false;
-        long deadline = android.os.SystemClock.uptimeMillis() + RACE_BUDGET_MS;
-        while (pending > 0) {
-            long left = deadline - android.os.SystemClock.uptimeMillis();
-            if (left <= 0) {
-                break;
-            }
-            Integer tag;
-            try {
-                tag = done.poll(left, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-            if (tag == null) {
-                break;
-            }
-            pending--;
-            if (tag == 1 && !db.lines.isEmpty()) {
-                out.lines = db.lines;
-                out.why = join(out.why, db.why);
-                out.source = db.source;
-                return;
-            }
-            if (tag == 3 && !hub.lines.isEmpty()) {
-                out.lines = hub.lines;
-                out.why = join(out.why, hub.why);
-                out.source = hub.source;
-                return;
-            }
-            if (tag == 2 && !ncm.lines.isEmpty()) {
-                haveNcm = true;
-                // Hold the answer briefly in case the database is about to beat it on quality.
-                long grace = android.os.SystemClock.uptimeMillis() + DATABASE_GRACE_MS;
-                if (grace < deadline) {
-                    deadline = grace;
-                }
-            }
-        }
-        if (haveNcm) {
-            out.lines = ncm.lines;
-            out.why = join(out.why, ncm.why);
-            out.source = ncm.source;
-            return;
-        }
-        // Neither had it. Both accounts are worth keeping - which one failed and how is the
-        // first thing asked of a song that showed no lyrics.
-        String both = join(join(db.why == null || id == null ? null : db.why,
-                hub.why == null || id == null ? null : hub.why), q == null ? null : ncm.why);
-        out.why = join(out.why, both == null ? "nothing found" : both);
-    }
 
     /**
      * The lyric the session is already carrying - the player's own, or a provider module's.
@@ -1498,32 +923,6 @@ public final class LyricSource {
         }
     }
 
-    /**
-     * The lyric shipped with the file being played, when the session is playing a file.
-     *
-     * A miss - a file with no lyric, a name that could not be matched - leaves r exactly as it
-     * was, so the sources after it are still reached by a song that has none.
-     */
-    private static void local(android.content.Context ctx, MediaController c, Rows r) {
-        String before = r.why;
-        try {
-            LocalLyrics.Found f = LocalLyrics.load(ctx, c);
-            if (f == null) {
-                return;
-            }
-            List<LyricLine> lines = LyricParse.parse(f.body);
-            if (lines.isEmpty()) {
-                r.why = join(before, "the local lyric parsed to nothing " + shape(f.body));
-                return;
-            }
-            r.lines = lines;
-            r.source = SRC_LOCAL;
-            r.why = lines.size() + " lines from " + f.how;
-        } catch (Throwable t) {
-            Xp.w("[MCLyric] local lyric failed: " + t);
-        }
-    }
-
     /** The AMLL database, by platform id, in the one directory that id can belong to. */
     private static void database(int gen, String id, String dir, Rows r) {
         String before = r.why;
@@ -1535,11 +934,7 @@ public final class LyricSource {
             return;
         }
         try {
-            // What a prefetch already went and got, when the track that just started is one the
-            // queue saw coming. Nothing else changes: a miss here is an ordinary lookup.
-            Answer warm = warmed(dir, id);
-            if (warm != null) Xp.log("[MCLyric] " + dir + "/" + id + " was already fetched");
-            Answer a = warm != null ? warm : fetch(gen, dir, id);
+            Answer a = fetch(gen, dir, id);
             if (a.status != FOUND) {
                 r.why = join(before, a.status == MISSING
                         ? "not in " + dir + " (" + id + ")"
@@ -1555,71 +950,6 @@ public final class LyricSource {
             Xp.w("[MCLyric] database lookup failed: " + t);
             r.why = join(before, "database error");
         }
-    }
-
-    /** LunaBeat's TTML Hub, by the same id the database is asked for. */
-    private static void hub(android.content.Context ctx, String id, String dir, Rows r) {
-        try {
-            String ttml = TtmlHub.lookup(ctx, dir, id);
-            if (ttml == null) {
-                r.why = "not in the TTML Hub";
-                return;
-            }
-            r.lines = LyricParse.parse(ttml);
-            r.why = r.lines.isEmpty() ? "the TTML Hub's file parsed to nothing"
-                    : r.lines.size() + " lines from the TTML Hub";
-            if (!r.lines.isEmpty()) r.source = SRC_HUB;
-        } catch (Throwable t) {
-            Xp.w("[MCLyric] TTML Hub lookup failed: " + t);
-            r.why = "TTML Hub error";
-        }
-    }
-
-    /**
-     * By name, from the first two catalogues in this player's order - QQ Music and NetEase for
-     * most players. See OnlineLyrics.
-     */
-    private static void online(String pkg, NcmLyrics.Query q, Rows r) {
-        String before = r.why;
-        try {
-            OnlineLyrics.Found f = OnlineLyrics.first(pkg, q);
-            if (f == null) {
-                r.why = join(before, "no match on " + OnlineLyrics.describe(pkg).split(">")[0]
-                        + " or " + OnlineLyrics.describe(pkg).split(">")[1]);
-                return;
-            }
-            take(f, r, before);
-        } catch (Throwable t) {
-            Xp.w("[MCLyric] the by-name lookup failed: " + t);
-            r.why = join(before, "by-name error");
-        }
-    }
-
-    /** The rest of the order - Kuwo, KuGou, LrcLib for most players - one at a time. */
-    private static void web(String pkg, NcmLyrics.Query q, Rows r) {
-        String before = r.why;
-        try {
-            OnlineLyrics.Found f = OnlineLyrics.rest(pkg, q);
-            if (f == null) {
-                r.why = join(before, "no match on the rest of " + OnlineLyrics.describe(pkg));
-                return;
-            }
-            take(f, r, before);
-        } catch (Throwable t) {
-            Xp.w("[MCLyric] the second net failed: " + t);
-            r.why = join(before, "second net error");
-        }
-    }
-
-    private static void take(OnlineLyrics.Found f, Rows r, String before) {
-        r.lines = LyricParse.parse(f.body, f.translation, f.roma);
-        r.why = r.lines.isEmpty()
-                ? join(before, f.who() + " " + f.id + " parsed to nothing " + shape(f.body))
-                : r.lines.size() + " lines from " + f.who() + " " + f.id
-                + " (" + (f.words ? "word-timed" : "line-timed")
-                + (f.translation != null ? " + translation" : "")
-                + (f.roma != null ? " + romanisation" : "") + ")";
-        if (!r.lines.isEmpty()) r.source = f.source();
     }
 
     /** Both halves of why it failed, when more than one source was asked and all came up empty. */

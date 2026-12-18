@@ -131,11 +131,8 @@ public final class SettingSpec {
     public static final SettingSpec LYRIC_HDR = bool("lyrichdr", false);
     public static final SettingSpec LYRIC_TRANS = bool("lyrictrans", true);
     public static final SettingSpec LYRIC_ROMA = bool("lyricroma", false);
-    public static final SettingSpec LYRIC_ONLINE = bool("lyriconline", true);
     /** 0 left, 1 centre, 2 right. */
     public static final SettingSpec LYRIC_ALIGN = integer("lyricalign", 0, 0, 2);
-    /** Enable Pad landscape split-screen layout (lyrics on one half, clock + notifications on the other). */
-    public static final SettingSpec PAD_LANDSCAPE = bool("padlandscape", false);
     /** Pad landscape split lyrics side: 0 left (clock + notifications right), 1 right. */
     public static final SettingSpec PAD_LYRIC_SIDE = integer("padlyricside", 0, 0, 1);
     /** Pad landscape lyrics alignment: 0 left, 1 center, 2 right, 3 follow normal, 4 auto (follow lyrics side). */
@@ -146,6 +143,10 @@ public final class SettingSpec {
     public static final SettingSpec PAD_LYRIC_EXPAND = bool("padlyricexpand", false);
     /** Allow three-finger horizontal swipe on the lock screen to toggle Pad lyric side (left/right). */
     public static final SettingSpec PAD_THREE_FINGER_SWIPE = bool("padthreefingerswipe", false);
+    /** The lock screen's bottom-left corner shortcut: 0 none, 1 camera, 2 torch. */
+    public static final SettingSpec CORNER_LEFT = integer("cornerleft", 0, 0, 2);
+    /** The lock screen's bottom-right corner shortcut: 0 none, 1 camera, 2 torch. */
+    public static final SettingSpec CORNER_RIGHT = integer("cornerright", 0, 0, 2);
     /** The lead's, the translation's and the backing vocal's size, in sp. */
     public static final SettingSpec LYRIC_SIZE = real("lyricsize", 25f);
     public static final SettingSpec LYRIC_BG_SIZE = real("lyricbgsize", 17f);

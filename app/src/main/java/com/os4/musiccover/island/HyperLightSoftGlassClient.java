@@ -498,7 +498,7 @@ public final class HyperLightSoftGlassClient {
         started = false;
         if (observer != null) {
             try {
-                appContext.getContentResolver().unregisterContentObserver(observer); // gen-ok
+                Gen.unobserver(appContext.getContentResolver(), observer);
             } catch (Throwable ignored) {
             }
             observer = null;
@@ -666,6 +666,35 @@ public final class HyperLightSoftGlassClient {
             out[i] = (a << 24) | (r << 16) | (g << 8) | b;
         }
         return out;
+    }
+
+    /**
+     * [tuneBlendColors] without the clone, for the per-frame path: writes into [out] and returns
+     * it, or returns [colors] untouched when the tint is inactive and nothing is to be mixed.
+     * [out] must be at least as long as [colors].
+     */
+    static int[] tuneBlendInto(Snapshot s, int[] colors, int[] out, Tint tint) {
+        if (colors == null) {
+            return null;
+        }
+        TintSpec spec = resolveTint(s, tint);
+        if (!s.available || !spec.active) {
+            return colors;
+        }
+        int n = Math.min(colors.length, out.length);
+        for (int i = 0; i < n; i++) {
+            int c = colors[i];
+            int a = Math.round(mix((c >> 24) & 0xFF, 255f, spec.strength));
+            int r = Math.round(mix((c >> 16) & 0xFF, (spec.color >> 16) & 0xFF, spec.strength));
+            int g = Math.round(mix((c >> 8) & 0xFF, (spec.color >> 8) & 0xFF, spec.strength));
+            int b = Math.round(mix(c & 0xFF, spec.color & 0xFF, spec.strength));
+            out[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+        return out;
+    }
+
+    public int[] tuneBlendInto(int[] colors, int[] out, Tint tint) {
+        return tuneBlendInto(snapshot, colors, out, tint);
     }
 
     public static boolean shouldApplyGlass(View view, float[] params) {

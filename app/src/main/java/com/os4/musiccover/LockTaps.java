@@ -2,6 +2,7 @@ package com.os4.musiccover;
 
 import com.os4.musiccover.card.CardTouch;
 import com.os4.musiccover.card.MediaCard;
+import com.os4.musiccover.clock.ClockCollapse;
 import com.os4.musiccover.island.MiniPlayerRuntime;
 import java.util.List;
 import com.os4.musiccover.immersive.ImmersiveHost;
@@ -277,7 +278,7 @@ public final class LockTaps {
 
     private static void syncThreeFingerMonitorOnMain() {
         boolean want = Gen.live()
-                && Settings.PAD_LANDSCAPE.on()
+                && ClockCollapse.padLandscape()
                 && Settings.PAD_THREE_FINGER_SWIPE.on();
         if (!want) {
             stopThreeFingerMonitor();
@@ -426,7 +427,7 @@ public final class LockTaps {
             sThreeId0 = sThreeId1 = sThreeId2 = -1;
             return;
         }
-        if (!Settings.PAD_LANDSCAPE.on() || !Settings.PAD_THREE_FINGER_SWIPE.on()) {
+        if (!ClockCollapse.padLandscape() || !Settings.PAD_THREE_FINGER_SWIPE.on()) {
             sThreeActive = false;
             return;
         }
@@ -527,7 +528,7 @@ public final class LockTaps {
             }
             return true;
         }
-        if (!Settings.PAD_LANDSCAPE.on() || !Settings.PAD_THREE_FINGER_SWIPE.on()) {
+        if (!ClockCollapse.padLandscape() || !Settings.PAD_THREE_FINGER_SWIPE.on()) {
             sThreeActive = false;
             return false;
         }

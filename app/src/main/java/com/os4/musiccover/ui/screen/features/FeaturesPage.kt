@@ -533,15 +533,6 @@ private fun LyricsGroup(
                     onClick = onOpenLyricStyle,
                 )
                 SwitchPreference(
-                    title = stringResource(R.string.lyrics_online),
-                    checked = module.lyricsOnline,
-                    enabled = enabled,
-                    onCheckedChange = {
-                        onChange(module.copy(lyricsOnline = it))
-                        ModuleBridge.setLyricsOnline(context, it)
-                    },
-                )
-                SwitchPreference(
                     title = stringResource(R.string.lyrics_keep_on),
                     checked = module.lyricsKeepOn,
                     enabled = enabled,
@@ -574,84 +565,98 @@ private fun PadGroup(
 ) {
     val context = LocalContext.current
     Column {
-        SwitchPreference(
-            title = stringResource(R.string.lyrics_pad_landscape),
-            summary = stringResource(R.string.lyrics_pad_landscape_summary),
-            checked = module.padLandscape,
+        AppDropdownPreference(
+            title = stringResource(R.string.lyrics_pad_side),
+            items = listOf(
+                stringResource(R.string.lyrics_pad_side_left),
+                stringResource(R.string.lyrics_pad_side_right),
+            ),
+            selectedIndex = module.padLyricSide.coerceIn(0, 1),
             enabled = enabled,
-            onCheckedChange = {
-                onChange(module.copy(padLandscape = it))
-                ModuleBridge.setPadLandscape(context, it)
+            onSelectedIndexChange = {
+                onChange(module.copy(padLyricSide = it))
+                ModuleBridge.setPadLyricSide(context, it)
             },
         )
-        FoldUnder(module.padLandscape, settled = enabled) {
-            Column {
-                AppDropdownPreference(
-                    title = stringResource(R.string.lyrics_pad_side),
-                    items = listOf(
-                        stringResource(R.string.lyrics_pad_side_left),
-                        stringResource(R.string.lyrics_pad_side_right),
-                    ),
-                    selectedIndex = module.padLyricSide.coerceIn(0, 1),
-                    enabled = enabled,
-                    onSelectedIndexChange = {
-                        onChange(module.copy(padLyricSide = it))
-                        ModuleBridge.setPadLyricSide(context, it)
-                    },
-                )
-                AppDropdownPreference(
-                    title = stringResource(R.string.pad_lyric_align),
-                    items = listOf(
-                        stringResource(R.string.lyrics_align_left),
-                        stringResource(R.string.lyrics_align_center),
-                        stringResource(R.string.lyrics_align_right),
-                        stringResource(R.string.pad_lyric_align_follow),
-                        stringResource(R.string.pad_auto),
-                    ),
-                    selectedIndex = module.padLyricAlign.coerceIn(0, 4),
-                    enabled = enabled,
-                    onSelectedIndexChange = {
-                        onChange(module.copy(padLyricAlign = it))
-                        ModuleBridge.setPadLyricAlign(context, it)
-                    },
-                )
-                AppDropdownPreference(
-                    title = stringResource(R.string.pad_cover_pos),
-                    items = listOf(
-                        stringResource(R.string.lyrics_align_left),
-                        stringResource(R.string.lyrics_align_center),
-                        stringResource(R.string.lyrics_align_right),
-                        stringResource(R.string.pad_auto),
-                    ),
-                    selectedIndex = module.padCoverPos.coerceIn(0, 3),
-                    enabled = enabled,
-                    onSelectedIndexChange = {
-                        onChange(module.copy(padCoverPos = it))
-                        ModuleBridge.setPadCoverPos(context, it)
-                    },
-                )
-                SwitchPreference(
-                    title = stringResource(R.string.lyrics_pad_expand),
-                    summary = stringResource(R.string.lyrics_pad_expand_summary),
-                    checked = module.padLyricExpand,
-                    enabled = enabled,
-                    onCheckedChange = {
-                        onChange(module.copy(padLyricExpand = it))
-                        ModuleBridge.setPadLyricExpand(context, it)
-                    },
-                )
-                SwitchPreference(
-                    title = stringResource(R.string.pad_three_finger_swipe),
-                    summary = stringResource(R.string.pad_three_finger_swipe_summary),
-                    checked = module.padThreeFingerSwipe,
-                    enabled = enabled,
-                    onCheckedChange = {
-                        onChange(module.copy(padThreeFingerSwipe = it))
-                        ModuleBridge.setPadThreeFingerSwipe(context, it)
-                    },
-                )
-            }
-        }
+        AppDropdownPreference(
+            title = stringResource(R.string.pad_lyric_align),
+            items = listOf(
+                stringResource(R.string.lyrics_align_left),
+                stringResource(R.string.lyrics_align_center),
+                stringResource(R.string.lyrics_align_right),
+                stringResource(R.string.pad_lyric_align_follow),
+                stringResource(R.string.pad_auto),
+            ),
+            selectedIndex = module.padLyricAlign.coerceIn(0, 4),
+            enabled = enabled,
+            onSelectedIndexChange = {
+                onChange(module.copy(padLyricAlign = it))
+                ModuleBridge.setPadLyricAlign(context, it)
+            },
+        )
+        AppDropdownPreference(
+            title = stringResource(R.string.pad_cover_pos),
+            items = listOf(
+                stringResource(R.string.lyrics_align_left),
+                stringResource(R.string.lyrics_align_center),
+                stringResource(R.string.lyrics_align_right),
+                stringResource(R.string.pad_auto),
+            ),
+            selectedIndex = module.padCoverPos.coerceIn(0, 3),
+            enabled = enabled,
+            onSelectedIndexChange = {
+                onChange(module.copy(padCoverPos = it))
+                ModuleBridge.setPadCoverPos(context, it)
+            },
+        )
+        SwitchPreference(
+            title = stringResource(R.string.lyrics_pad_expand),
+            summary = stringResource(R.string.lyrics_pad_expand_summary),
+            checked = module.padLyricExpand,
+            enabled = enabled,
+            onCheckedChange = {
+                onChange(module.copy(padLyricExpand = it))
+                ModuleBridge.setPadLyricExpand(context, it)
+            },
+        )
+        SwitchPreference(
+            title = stringResource(R.string.pad_three_finger_swipe),
+            summary = stringResource(R.string.pad_three_finger_swipe_summary),
+            checked = module.padThreeFingerSwipe,
+            enabled = enabled,
+            onCheckedChange = {
+                onChange(module.copy(padThreeFingerSwipe = it))
+                ModuleBridge.setPadThreeFingerSwipe(context, it)
+            },
+        )
+        AppDropdownPreference(
+            title = stringResource(R.string.corner_left),
+            items = listOf(
+                stringResource(R.string.corner_none),
+                stringResource(R.string.corner_camera),
+                stringResource(R.string.corner_torch),
+            ),
+            selectedIndex = module.cornerLeft.coerceIn(0, 2),
+            enabled = enabled,
+            onSelectedIndexChange = {
+                onChange(module.copy(cornerLeft = it))
+                ModuleBridge.setCornerLeft(context, it)
+            },
+        )
+        AppDropdownPreference(
+            title = stringResource(R.string.corner_right),
+            items = listOf(
+                stringResource(R.string.corner_none),
+                stringResource(R.string.corner_camera),
+                stringResource(R.string.corner_torch),
+            ),
+            selectedIndex = module.cornerRight.coerceIn(0, 2),
+            enabled = enabled,
+            onSelectedIndexChange = {
+                onChange(module.copy(cornerRight = it))
+                ModuleBridge.setCornerRight(context, it)
+            },
+        )
     }
 }
 

@@ -1033,15 +1033,6 @@ public final class Settings {
             .file("lyricroma");
 
     /**
-     * Whether a lyric may come off the network (PR #103): the database, the TTML Hub, the catalogues,
-     * the queue's read-ahead and the translations borrowed from any of them. Off, only the player's own
-     * session, its file and the Lyricon bridge are read. On by default. Saved only when it changed.
-     */
-    public static final Bool LYRIC_ONLINE = new Bool(SettingSpec.LYRIC_ONLINE)
-            .op("lyriconline", "on", Absent.TOGGLE)
-            .file("lyriconline");
-
-    /**
      * Where the lines settle in their column: LockLyrics.ALIGN_LEFT, _CENTER or _RIGHT.
      *
      * Unlike the switches this cannot be drawn around once changed - the alignment is baked into every
@@ -1059,11 +1050,6 @@ public final class Settings {
             .clamp(v -> v < 0 ? 0 : Math.min(v, 2))
             .file("lyricalign", () -> String.valueOf(Settings.LYRIC_ALIGN.get()),
                     v -> Settings.LYRIC_ALIGN.set(Settings.LYRIC_ALIGN.checked(Integer.parseInt(v))));
-
-    /** Enable Pad landscape split-screen layout (lyrics on one half, clock + notifications on the other). */
-    public static final Bool PAD_LANDSCAPE = new Bool(SettingSpec.PAD_LANDSCAPE)
-            .op("padlandscape", "on", Absent.TOGGLE)
-            .file("padlandscape");
 
     /** Pad landscape split lyrics side: 0 left (clock + notifications right), 1 right. */
     public static final Int PAD_LYRIC_SIDE = new Int(SettingSpec.PAD_LYRIC_SIDE)
@@ -1095,6 +1081,18 @@ public final class Settings {
     public static final Bool PAD_THREE_FINGER_SWIPE = new Bool(SettingSpec.PAD_THREE_FINGER_SWIPE)
             .op("padthreefingerswipe", "on", Absent.TOGGLE)
             .file("padthreefingerswipe");
+
+    /** The lock screen's bottom-left corner shortcut: 0 none, 1 camera, 2 torch. */
+    public static final Int CORNER_LEFT = new Int(SettingSpec.CORNER_LEFT)
+            .op("cornerleft", "v", Absent.KEEP).save(Save.SOON)
+            .file("cornerleft", () -> String.valueOf(Settings.CORNER_LEFT.get()),
+                    v -> Settings.CORNER_LEFT.set(Settings.CORNER_LEFT.checked(Integer.parseInt(v))));
+
+    /** The lock screen's bottom-right corner shortcut: 0 none, 1 camera, 2 torch. */
+    public static final Int CORNER_RIGHT = new Int(SettingSpec.CORNER_RIGHT)
+            .op("cornerright", "v", Absent.KEEP).save(Save.SOON)
+            .file("cornerright", () -> String.valueOf(Settings.CORNER_RIGHT.get()),
+                    v -> Settings.CORNER_RIGHT.set(Settings.CORNER_RIGHT.checked(Integer.parseInt(v))));
 
     /**
      * Immutable snapshot: the UI, renderer and state loader all use the same validated values. The

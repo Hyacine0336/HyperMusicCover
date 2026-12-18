@@ -8,6 +8,7 @@ import com.os4.musiccover.clock.ClockGlass;
 import com.os4.musiccover.clock.ClockMove;
 import com.os4.musiccover.clock.ClockRoom;
 import com.os4.musiccover.clock.ClockViews;
+import com.os4.musiccover.corner.CornerShortcuts;
 import com.os4.musiccover.cover.AlbumArt;
 import com.os4.musiccover.cover.CoverCardLayer;
 import com.os4.musiccover.cover.CoverCardStyle;
@@ -785,6 +786,9 @@ public class Main extends XposedModule {
                 Feature.of("feature:pass_blur_scale", false, c -> PassBlurScaleFix.install()),
                 // The mini player hangs off the shortcut row, not the clock container.
                 Feature.of("feature:mini_player", false, c -> MiniPlayerRuntime.install(c.host)),
+                // The lock screen's two bottom corner shortcuts, off the keyguard's bottom area.
+                Feature.of("feature:corner_shortcuts", false,
+                        c -> CornerShortcuts.install(c.host)),
                 // The clock's colour extraction once it is still, not on every step.
                 Feature.of("feature:palette_throttle", false,
                         c -> PaletteThrottle.INSTANCE.install(c.host)),
@@ -888,6 +892,11 @@ public class Main extends XposedModule {
             PickupCodeIsland.INSTANCE.bindSettings();
         } catch (Throwable t) {
             Xp.w(TAG + "pickup setting not bound: " + t);
+        }
+        try {
+            CornerShortcuts.bindSettings();
+        } catch (Throwable t) {
+            Xp.w(TAG + "corner shortcut settings not bound: " + t);
         }
     }
 
@@ -2520,7 +2529,7 @@ public class Main extends XposedModule {
      * landscape adaptation, or resolved from PAD_COVER_POS when Pad landscape mode is active.
      */
     public static float activeCoverXBias() {
-        if (!Settings.PAD_LANDSCAPE.on() || !ClockCollapse.padLandscape()) return 0.5f;
+        if (!ClockCollapse.padLandscape()) return 0.5f;
         return PadLayout.resolvePadCoverXBias(
                 Settings.PAD_COVER_POS.get(), ClockCollapse.padLyricsOnRight());
     }
@@ -4908,7 +4917,6 @@ public class Main extends XposedModule {
      * blocked.
      */
     static String togglePadLyricSideBySwipe() {
-        if (!Settings.PAD_LANDSCAPE.on()) return "blocked: pad landscape off";
         if (!Settings.PAD_THREE_FINGER_SWIPE.on()) return "blocked: three-finger swipe off";
         if (!ClockCollapse.padSplit()) return "blocked: pad split not active";
         View c = sContainer;

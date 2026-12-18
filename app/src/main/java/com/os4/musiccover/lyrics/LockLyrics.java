@@ -101,9 +101,7 @@ public final class LockLyrics {
             setEnabled(v, Main.trackKey(), Main.miniPlayerSession());
             return true;
         });
-        Settings.LYRIC_ONLINE.apply((c, v) -> setOnline(v));
         Settings.LYRIC_ALIGN.apply((c, v) -> setAlign(v));
-        Settings.PAD_LANDSCAPE.apply((c, v) -> setPadLandscape(v));
         Settings.PAD_LYRIC_SIDE.apply((c, v) -> setPadLyricSide(v));
         Settings.PAD_LYRIC_ALIGN.apply((c, v) -> setPadLyricAlign(v));
         Settings.PAD_COVER_POS.apply((c, v) -> setPadCoverPos(v));
@@ -121,26 +119,6 @@ public final class LockLyrics {
         Settings.LYRIC_ROMA.then(REFRESH);
     }
 
-    /**
-     * Switches Settings.LYRIC_ONLINE and looks the song on screen up again: off, a lyric that came off the
-     * network goes - with nothing local to replace it the song has none; on, a song with no
-     * lyric, or no translation, gets the chance of one. The cache goes either way, since it
-     * holds answers found under the other setting.
-     */
-    public static boolean setOnline(boolean on) {
-        if (on == Settings.LYRIC_ONLINE.on()) return false;
-        Settings.LYRIC_ONLINE.set(on);
-        Main.main().post(() -> {
-            CACHE.clear();
-            if (!Settings.LYRICS.on() || sDemo || sKey.isEmpty() || sController == null) return;
-            if (!on && sLines.isEmpty() && !sLoading) return;
-            Main.main().removeCallbacks(SETTLED_LOOKUP);
-            unpark();
-            sInfoSeen = LyricSource.infoFor(sController);
-            lookup(sKey, sController, on && !sLines.isEmpty());
-        });
-        return true;
-    }
     /** The two switches together, as LyricLine.under() and the layout read them. */
     static final int BELOW_TRANS = 1, BELOW_ROMA = 2;
 
@@ -185,19 +163,6 @@ public final class LockLyrics {
         Settings.LYRIC_ALIGN.set(next);
         LyricView view = sView;
         if (view != null) view.kick();
-        return true;
-    }
-
-    /** Toggles Pad landscape split layout and refreshes clock, lyrics, notifications, and cover card. */
-    public static boolean setPadLandscape(boolean on) {
-        if (on == Settings.PAD_LANDSCAPE.on()) return false;
-        Settings.PAD_LANDSCAPE.set(on);
-        LyricView view = sView;
-        if (view != null) view.kick();
-        ClockCollapse.refresh();
-        CoverCardLayer.refresh();
-        Main.refreshCoverForOrientation();
-        com.os4.musiccover.LockTaps.syncThreeFingerMonitor();
         return true;
     }
 

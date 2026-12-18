@@ -23,7 +23,7 @@ internal object HyperLightProbe {
         val liquidGlassEnabled: Boolean = false,
         val presetId: String = "",
     ) {
-        val glassActive: Boolean get() = apiAvailable && (softGlassEnabled || liquidGlassEnabled)
+        val glassActive: Boolean get() = apiAvailable && softGlassEnabled
     }
 
     suspend fun query(context: Context): Status = withContext(Dispatchers.IO) {

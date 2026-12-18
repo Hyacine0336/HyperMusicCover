@@ -193,7 +193,6 @@ public final class Prefetch {
         public void run() {
             try {
                 fetchAround();
-                warmLyricAhead();
             } catch (Throwable t) {
                 Xp.w(TAG + "prefetch failed: " + t);
             }
@@ -255,7 +254,6 @@ public final class Prefetch {
                 fetchAround();
             }
         });
-        warmLyricAhead();
         return b;
     }
 
@@ -350,10 +348,7 @@ public final class Prefetch {
             back = sHistory.size();
         }
         return "queue=" + items.size() + " at=" + sIndex + " history=" + back + " cached=" + n
-                + " predicted=" + sPredicted
-                // What reading ahead has in hand. The module's own log cannot be read back on
-                // this device, so this line is the only place the lyric prefetch is visible.
-                + " " + NcmLyrics.describeSearches() + " " + LyricSource.describeWarm();
+                + " predicted=" + sPredicted;
     }
 
     // ------------------------------------------------------------------ internals
@@ -401,53 +396,6 @@ public final class Prefetch {
 
     private static String str(CharSequence cs) {
         return cs == null ? null : cs.toString();
-    }
-
-    /**
-     * The lyric for the track after this one, fetched into the caches the real lookup reads.
-     *
-     * One ahead, where the artwork takes two either side. The cases are not the same shape: a
-     * cover has to be right the instant a press lands, and two presses in a burst is what that
-     * reach exists for, where nobody reads the lyrics of a song they skipped past in a second.
-     * Going only forward and only one deep also keeps the request rate close to what it was,
-     * which matters for the by-name half - NetEase answers a client it has decided is searching
-     * too much by quietly leaving the right song out of the results.
-     *
-     * Apple Music only, which is not a limitation so much as a description: it is the one player
-     * here that publishes a queue at all (measured 2026-09-17 - NetEase, Salt and Bilibili all
-     * answer "no queue"), so for everyone else there is nothing to read ahead from.
-     */
-    private static void warmLyricAhead() {
-        String pkg = sPkg;
-        if (pkg == null || !pkg.contains("apple")) return;
-        List<Item> items = sItems;
-        int at = sIndex;
-        if (items.isEmpty() || at < 0 || at + 1 >= items.size()) return;
-        final Item it = items.get(at + 1);
-        final String dir = LyricSource.dirForPackage(pkg);
-        // Apple's queue items carry the title, the artist and the platform id, and no duration
-        // anywhere - the extras hold thirty of the player's own keys and not that one (measured
-        // 2026-09-22 with `op queue`). So the by-name half is asked for only as far as a
-        // duration is not needed, which is exactly as far as the search: NcmLyrics.warmSearch
-        // runs it and keeps the results, and the real lookup does the choosing once the session
-        // has told it how long the track is.
-        final boolean byName = it.title != null && !it.title.isEmpty()
-                && it.artist != null && !it.artist.isEmpty();
-        if (it.mediaId == null && !byName) return;
-        lyricWork().post(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    Xp.log(TAG + "reading ahead for \"" + it.title + "\" (id=" + it.mediaId
-                            + (byName ? ", searching \"" + it.artist + "\"" : ", no name search")
-                            + ")");
-                    LyricSource.warm(it.mediaId, dir, byName ? it.title : null,
-                            byName ? it.artist : null);
-                } catch (Throwable t) {
-                    Xp.w(TAG + "reading ahead failed: " + t);
-                }
-            }
-        });
     }
 
     /**

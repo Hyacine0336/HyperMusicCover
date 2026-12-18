@@ -38,8 +38,6 @@ internal object CornerShortcuts {
     private const val INJECTOR = "com.android.keyguard.injector.KeyguardBottomAreaInjector"
     private const val BOTTOM_VIEW = "mKeyguardBottomAreaView"
     private const val PANEL = "com.android.systemui.shade.NotificationPanelViewController"
-    private const val KEYGUARD_MANAGER =
-        "com.android.systemui.statusbar.phone.StatusBarKeyguardViewManager"
 
     /** StatusBarState.KEYGUARD: the lock screen, with no shade over it. */
     private const val BAR_KEYGUARD = 1
@@ -50,11 +48,11 @@ internal object CornerShortcuts {
     private var loader: ClassLoader? = null
     private var bottom: WeakReference<View>? = null
 
+    /** The bottom area's injector, for the camera launch it already has. */
+    private var owner: WeakReference<Any>? = null
+
     /** The notification panel's controller, the only live reading of the shade there is. */
     private var panelRef: WeakReference<Any>? = null
-
-    /** The keyguard's own manager, for the camera taking the lock screen down. */
-    private var keyguardRef: WeakReference<Any>? = null
     private var overlay: FrameLayout? = null
     private var left: Disc? = null
     private var right: Disc? = null
@@ -82,6 +80,7 @@ internal object CornerShortcuts {
                 if (!Gen.live()) return@hookAll result
                 try {
                     val self = chain.thisObject
+                    if (self != null) owner = WeakReference(self)
                     val view = if (self == null) null else Xp.getObjectField(self, BOTTOM_VIEW) as? View
                     if (view != null) bottom = WeakReference(view)
                     rebuild()
@@ -106,17 +105,6 @@ internal object CornerShortcuts {
             }
         } catch (t: Throwable) {
             Xp.w(TAG + "no $PANEL, the shade is read from its expansion alone: " + t)
-        }
-        try {
-            val keyguard = Xp.findClass(KEYGUARD_MANAGER, cl)
-            Xp.hookAllConstructors("sysui.corner.keyguard_ctor", keyguard) { chain ->
-                val made = chain.proceed()
-                val self = chain.thisObject
-                if (self != null) keyguardRef = WeakReference(self)
-                made
-            }
-        } catch (t: Throwable) {
-            Xp.w(TAG + "no $KEYGUARD_MANAGER, the camera cannot take the keyguard down: " + t)
         }
     }
 
@@ -321,45 +309,66 @@ internal object CornerShortcuts {
     }
 
     /**
-     * Takes the keyguard down without asking for anything, then starts [intent].
+     * Opens the camera the way the lock screen's own shortcut does.
      *
-     * StatusBarKeyguardViewManager.dismiss(authenticated, bypass) is the system's own "the user is
-     * authenticated" call - what a face unlock makes - and it is the only way out of a secure
-     * keyguard that does not put the bouncer up first. The camera then opens on an unlocked pad,
-     * as it does from a phone's lock screen shortcut.
+     * A phone's lock screen camera comes up over the keyguard and leaves the device locked; the
+     * OEM's own launch is what does that, so it is the one to call. Nothing here takes the keyguard
+     * down: an unlock behind a lock screen shortcut would be a way past the PIN.
      */
     private fun launch(intent: Intent, ctx: Context) {
-        val took = takeKeyguardDown()
-        try {
-            ctx.startActivity(intent)
-            lastFire = "keyguard $took, started"
-        } catch (t: Throwable) {
-            lastFire = "keyguard $took, start failed: $t"
-            throw t
+        val m = oemCameraMethod()
+        if (m != null) {
+            try {
+                m.isAccessible = true
+                m.invoke(owner?.get())
+                lastFire = "bottom area ${m.name}"
+                return
+            } catch (t: Throwable) {
+                Xp.w(TAG + "the bottom area's ${m.name} failed: " + t)
+            }
         }
+        ctx.startActivity(intent)
+        lastFire = if (m == null) "started" else "started, ${m.name} failed"
     }
 
-    /** What happened to the keyguard, for `op corners`. */
-    private fun takeKeyguardDown(): String {
-        val self = keyguardRef?.get() ?: return "no manager"
+    /**
+     * The bottom area's own camera launch: a no-argument method whose name says it starts one.
+     *
+     * Only a name that can mean nothing but starting the camera is taken - a view updater or a
+     * getter is left alone - and the probe lists every camera method there is, so a name this
+     * does not take is visible rather than silently missing.
+     */
+    private fun oemCameraMethod(): java.lang.reflect.Method? {
+        val self = owner?.get() ?: return null
         var c: Class<*>? = self.javaClass
         while (c != null) {
             for (m in c.declaredMethods) {
-                if (m.name != "dismiss" || m.parameterCount != 2) continue
-                val p = m.parameterTypes
-                if (p[0] != Boolean::class.javaPrimitiveType
-                    || p[1] != Boolean::class.javaPrimitiveType) continue
-                return try {
-                    m.isAccessible = true
-                    m.invoke(self, true, false)
-                    "dismissed"
-                } catch (t: Throwable) {
-                    "dismiss threw: $t"
-                }
+                if (m.parameterCount != 0 || m.returnType != Void.TYPE) continue
+                val n = m.name.lowercase()
+                if (!n.contains("camera")) continue
+                if (!n.contains("launch") && !n.contains("start") && !n.contains("open")) continue
+                return m
             }
             c = c.superclass
         }
-        return "no dismiss(boolean, boolean)"
+        return null
+    }
+
+    /** Every camera method the bottom area and its view have, for `op corners`. */
+    private fun cameraMethods(): String {
+        val names = LinkedHashSet<String>()
+        for (target in listOfNotNull(owner?.get(), bottom?.get())) {
+            var c: Class<*>? = target.javaClass
+            while (c != null) {
+                for (m in c.declaredMethods) {
+                    if (m.name.lowercase().contains("camera")) {
+                        names.add(m.name + "/" + m.parameterCount)
+                    }
+                }
+                c = c.superclass
+            }
+        }
+        return if (names.isEmpty()) "none" else names.joinToString(",")
     }
 
     private fun overlay(host: ViewGroup): FrameLayout {
@@ -414,7 +423,7 @@ internal object CornerShortcuts {
             " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
             " glyphs=${Settings.CORNER_LEFT.get()}/${Settings.CORNER_RIGHT.get()}" +
             " glass=$lastGlass glyphAlpha=$lastGlyph" +
-            " fire=$lastFire || placed: $lastNote"
+            " fire=$lastFire camera=[${cameraMethods()}] || placed: $lastNote"
     }
 
     /** The hot reload's teardown: nothing of ours is left in the tree it inherited. */
@@ -424,8 +433,8 @@ internal object CornerShortcuts {
         left = null
         right = null
         bottom = null
+        owner = null
         panelRef = null
-        keyguardRef = null
         syncedWanted = -1
         polling = false
         val parent = o?.parent as? ViewGroup

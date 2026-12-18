@@ -45,7 +45,6 @@ internal object CornerShortcuts {
     private var right: Disc? = null
     private var polling = false
     private var glyphsLogged = false
-    private var shadeNameLogged = false
 
     private var placedLeft = Int.MIN_VALUE
     private var placedRight = Int.MIN_VALUE
@@ -100,9 +99,11 @@ internal object CornerShortcuts {
         }
 
         val dm = ctx.resources.displayMetrics
-        // The control centre and the notification shade both lie over the lock screen rather than
-        // being a part of it: under either the buttons stay where the pad puts them.
-        val split = ClockCollapse.padSplit() && !overlaid()
+        // Two behaviours, as the lock screen and the surfaces over it ask for different things:
+        // on the plain lock screen the buttons follow the split; under the control centre or the
+        // notification centre they stay at the screen's own corners. The glyph is worn either way.
+        val plain = !overlaid()
+        val split = plain && ClockCollapse.padSplit()
         val rects = CornerLayout.place(
             dm.widthPixels, dm.heightPixels, dm.density, split, !ClockCollapse.padLyricsOnRight())
         if (rects.size < 2) return
@@ -117,14 +118,15 @@ internal object CornerShortcuts {
         placedSplit = if (split) 1 else 0
         placedX0 = rects[0].left
         placedX1 = rects[1].left
-        Xp.log(TAG + "placed: screen=${dm.widthPixels}x${dm.heightPixels} split=$split" +
+        Xp.log(TAG + "placed: screen=${dm.widthPixels}x${dm.heightPixels} plain=$plain" +
+            " split=$split stack=${NumState.state()}" +
             " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
             " left=${rects[0].left}..${rects[0].right} right=${rects[1].left}..${rects[1].right}")
 
         val host = overlay(root)
         if (!glyphsLogged) {
             glyphsLogged = true
-            Xp.log(TAG + "glyphs: pad link vector paths, drawn under the glass")
+            Xp.log(TAG + "glyphs: pad link vector paths, drawn over the glass")
         }
         place(host, disc(host, 0), rects[0], wantLeft, ctx)
         place(host, disc(host, 1), rects[1], wantRight, ctx)
@@ -132,36 +134,21 @@ internal object CornerShortcuts {
     }
 
     /**
-     * True while the control centre is over the lock screen.
+     * True while the control centre or the notification centre is over the lock screen.
      *
-     * Only the control centre for now: the notification shade is probed and logged but not acted
-     * on, because a guessed view name that happens to be shown would hold the buttons at the
-     * screen's corners for good and the split would never be followed at all.
+     * The control centre is Main's own probe; the notification centre is the stack's own state,
+     * LIST being the expanded list - the same reading LockIslands folds on and SpreadMotion
+     * spreads on. A keyguard whose resting state is already LIST would count as covered, which
+     * the placed log shows.
      */
     private fun overlaid(): Boolean {
-        shadeProbe()
-        return Main.controlCenterUp()
-    }
-
-    /**
-     * What the notification shade's own views look like right now, logged once. The name is not
-     * certain; this is how the real one is found without risking the placement on a guess.
-     */
-    private fun shadeProbe() {
-        if (shadeNameLogged) return
-        shadeNameLogged = true
-        val h = Main.sContainer?.resources?.displayMetrics?.heightPixels ?: 0
-        for (name in SHADE_NAMES) {
-            val v = try { Main.findSysuiView(name) } catch (t: Throwable) { null } ?: continue
-            Xp.log(TAG + "shade probe: $name shown=${v.isShown} ${v.width}x${v.height}" +
-                " of $h")
+        if (Main.controlCenterUp()) return true
+        return try {
+            NumState.state() == "LIST"
+        } catch (t: Throwable) {
+            false
         }
     }
-
-    private val SHADE_NAMES = arrayOf(
-        "notification_panel", "notifications_super_container", "keyguard_notification_panel",
-        "expanded_notification_panel", "notification_shade",
-    )
 
     private fun poll() {
         if (polling) return
@@ -215,7 +202,8 @@ internal object CornerShortcuts {
         return made
     }
 
-    private fun place(host: FrameLayout, disc: Disc, rect: CornerLayout.Rect, action: Int, ctx: Context) {
+    private fun place(host: FrameLayout, disc: Disc, rect: CornerLayout.Rect, action: Int,
+                      ctx: Context) {
         disc.setAction(action)
         if (action == Disc.NONE) {
             disc.visibility = View.GONE

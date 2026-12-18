@@ -18,6 +18,13 @@ import com.os4.musiccover.Xp;
 import com.os4.musiccover.clock.ClockCollapse;
 import com.os4.musiccover.island.HyperLightBridge;
 import com.os4.musiccover.island.IslandMaterial;
+import com.os4.musiccover.island.MiniPlayerConfig;
+import com.os4.musiccover.island.MiniPlayerRuntime;
+
+import org.json.JSONObject;
+
+import kotlin.Unit;
+import kotlin.jvm.functions.Function0;
 
 import java.lang.ref.WeakReference;
 import java.util.Collections;
@@ -66,6 +73,9 @@ public final class CornerShortcuts {
     private static volatile int sPlacedX0 = Integer.MIN_VALUE;
     private static volatile int sPlacedX1 = Integer.MIN_VALUE;
 
+    /** What HyperLight was last asked for: -1 before the first ask. */
+    private static volatile int sSyncedWanted = -1;
+
     /** Views whose glass is still being waited for, so a rebuild does not queue a second round. */
     private static final Map<View, Boolean> sRetrying =
             Collections.synchronizedMap(new WeakHashMap<View, Boolean>());
@@ -110,6 +120,7 @@ public final class CornerShortcuts {
         if (!(root instanceof ViewGroup)) return;
         ViewGroup host = (ViewGroup) root;
         Context ctx = host.getContext();
+        syncHyperLight(ctx);
 
         int left = Settings.CORNER_LEFT.get();
         int right = Settings.CORNER_RIGHT.get();
@@ -148,7 +159,9 @@ public final class CornerShortcuts {
             sGlyphsLogged = true;
             Xp.log(TAG + "glyphs: camera="
                     + CornerButton.resolvedIconName(ctx, CornerButton.CAMERA)
-                    + " torch=" + CornerButton.resolvedIconName(ctx, CornerButton.TORCH));
+                    + " torch=" + CornerButton.resolvedIconName(ctx, CornerButton.TORCH)
+                    + " blur=" + dimen(ctx, "notification_glass_small_blur_max_radius", 36)
+                    + "/" + dimen(ctx, "notification_glass_big_blur_max_radius", 500));
         }
         place(overlay, button(overlay, 0), rects[0], left, ctx);
         place(overlay, button(overlay, 1), rects[1], right, ctx);
@@ -212,6 +225,37 @@ public final class CornerShortcuts {
     }
 
     /**
+     * Starts or stops HyperLight's SFG client to match the switch.
+     *
+     * The islands ask for this themselves, and on a Pad there are none - so nothing had ever
+     * started the client, {@code applyIsland} answered false for want of one, and the buttons
+     * wore the OEM material or a plain fill instead of HyperLight's soft glass.
+     */
+    private static void syncHyperLight(Context ctx) {
+        int want = hyperLightWanted(ctx) ? 1 : 0;
+        if (want == sSyncedWanted) return;
+        sSyncedWanted = want;
+        HyperLightBridge.INSTANCE.syncEnabled(ctx, want == 1, new Function0<Unit>() {
+            @Override
+            public Unit invoke() {
+                // The snapshot changed under the glass already worn: dress it again.
+                sPlacedLeft = Integer.MIN_VALUE;
+                rebuild();
+                return Unit.INSTANCE;
+            }
+        });
+    }
+
+    private static boolean hyperLightWanted(Context ctx) {
+        try {
+            return new JSONObject(MiniPlayerRuntime.configJson(ctx))
+                    .optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
      * HyperLight's SFG soft glass when it is there, the OEM's own material when it is not, and a
      * plain fill when neither can be read yet - the same order the islands fall back in.
      *
@@ -220,40 +264,46 @@ public final class CornerShortcuts {
      * the buttons would sit on a plain fill until the OEM happened to call updateIcons() again.
      */
     private static void dress(CornerButton button, Context ctx) {
-        ImageView glass = button.glass();
-        if (tryDress(glass, ctx)) return;
-        if (Boolean.TRUE.equals(sRetrying.get(glass))) return;
-        sRetrying.put(glass, Boolean.TRUE);
-        retryDress(glass, ctx, 1);
+        if (tryDress(button, ctx)) return;
+        if (Boolean.TRUE.equals(sRetrying.get(button))) return;
+        sRetrying.put(button, Boolean.TRUE);
+        retryDress(button, ctx, 1);
     }
 
-    private static void retryDress(ImageView glass, Context ctx, int attempt) {
+    private static void retryDress(CornerButton button, Context ctx, int attempt) {
         if (attempt > RETRIES) {
-            sRetrying.remove(glass);
+            sRetrying.remove(button);
             return;
         }
         Gen.postDelayed(() -> {
-            if (!glass.isAttachedToWindow() || tryDress(glass, ctx)) {
-                sRetrying.remove(glass);
+            if (!button.isAttachedToWindow() || tryDress(button, ctx)) {
+                sRetrying.remove(button);
                 return;
             }
-            retryDress(glass, ctx, attempt + 1);
+            retryDress(button, ctx, attempt + 1);
         }, RETRY_MS);
     }
 
-    private static boolean tryDress(ImageView glass, Context ctx) {
+    private static boolean tryDress(CornerButton button, Context ctx) {
+        ImageView glass = button.glass();
         try {
             // A plain fill left by an earlier attempt would be drawn over the glass.
             glass.setImageDrawable(null);
+            int small = dimen(ctx, "notification_glass_small_blur_max_radius", 36);
+            int big = dimen(ctx, "notification_glass_big_blur_max_radius", 500);
+            // The button is the glass view's container, the way a notification row is the
+            // island's: the blur has to be put through the window before anything shows, which
+            // is why the islands do this and why the glass only showed under the control centre.
+            applyContainerBlur(ctx, button, small, big);
             boolean worn = HyperLightBridge.INSTANCE.applyIsland(
-                    glass, null,
+                    glass, button,
                     IslandMaterial.INSTANCE.currentGlassParams(ctx),
                     IslandMaterial.INSTANCE.currentBlendColors(ctx),
-                    0, 0, -1, 0f,
+                    small, big, 100, 0f,
                     IslandMaterial.INSTANCE.isLightWallpaper(),
                     IslandMaterial.INSTANCE.isFullAod());
             if (!worn) {
-                HyperLightBridge.INSTANCE.clearView(glass, null);
+                HyperLightBridge.INSTANCE.clearView(glass, button);
                 IslandMaterial.INSTANCE.replay(glass, sLoader);
             }
             return true;
@@ -263,6 +313,48 @@ public final class CornerShortcuts {
             fill.setColor(0x9E1F2324);
             glass.setImageDrawable(fill);
             return false;
+        }
+    }
+
+    /**
+     * What MiniPlayerRuntime.material() does to an island's container before dressing the island
+     * itself: blur mode 1 and the notification container's radius through the window, then the
+     * window blur type - without that last one the glass has no backdrop to blur and only shows
+     * when something else, the control centre, has opened the window's blur.
+     */
+    private static void applyContainerBlur(Context ctx, View container, int small, int big) {
+        try {
+            Class<?> util = Class.forName(
+                    "com.android.systemui.statusbar.notification.utils.NotificationUtil",
+                    false, sLoader);
+            util.getMethod("applyContainerViewBlur", Context.class, View.class,
+                    int.class, int.class, boolean.class)
+                    .invoke(null, ctx, container, 0, 0, false);
+        } catch (Throwable t) {
+            Xp.log(TAG + "applyContainerViewBlur unavailable: " + t);
+        }
+        try {
+            View.class.getMethod("setMiGlassBlurRadius", int.class, int.class)
+                    .invoke(container, small, big);
+        } catch (Throwable t) {
+            Xp.log(TAG + "container setMiGlassBlurRadius unavailable: " + t);
+        }
+        try {
+            Class.forName("miuix.core.util.MiuiBlurUtils", false, sLoader)
+                    .getMethod("setMiBlurWinType", View.class)
+                    .invoke(null, container);
+        } catch (Throwable t) {
+            Xp.log(TAG + "setMiBlurWinType unavailable: " + t);
+        }
+    }
+
+    /** One of SystemUI's dimensions, or the fallback the islands use when it is not there. */
+    private static int dimen(Context ctx, String name, int fallback) {
+        try {
+            int id = ctx.getResources().getIdentifier(name, "dimen", "com.android.systemui");
+            return id == 0 ? fallback : ctx.getResources().getDimensionPixelSize(id);
+        } catch (Throwable t) {
+            return fallback;
         }
     }
 
@@ -329,6 +421,7 @@ public final class CornerShortcuts {
         sLeft = null;
         sRight = null;
         sBottom = null;
+        sSyncedWanted = -1;
         sRetrying.clear();
         if (o == null) return;
         ViewGroup parent = o.getParent() instanceof ViewGroup ? (ViewGroup) o.getParent() : null;

@@ -20,6 +20,9 @@ import com.os4.musiccover.island.HyperLightBridge;
 import com.os4.musiccover.island.IslandMaterial;
 
 import java.lang.ref.WeakReference;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * The lock screen's two bottom corner shortcuts.
@@ -36,10 +39,36 @@ public final class CornerShortcuts {
             "com.android.keyguard.injector.KeyguardBottomAreaInjector";
     private static final String BOTTOM_VIEW = "mKeyguardBottomAreaView";
 
+    /** How long to wait for the OEM's recipe before trying again, and how often. */
+    private static final long RETRY_MS = 200L;
+    private static final int RETRIES = 5;
+
+    /**
+     * How often the placement is looked at again. The split comes and goes with the music and
+     * nothing the OEM does announces it, so the buttons would otherwise keep the place they were
+     * put when updateIcons() last ran.
+     */
+    private static final long POLL_MS = 250L;
+
     private static volatile ClassLoader sLoader;
     private static volatile WeakReference<View> sBottom;
     private static volatile FrameLayout sOverlay;
+    private static volatile CornerButton sLeft;
+    private static volatile CornerButton sRight;
     private static volatile boolean sTorchOn;
+    private static volatile boolean sGlyphsLogged;
+    private static volatile boolean sPolling;
+
+    /** What the buttons were last put at, so a look that finds nothing new places nothing. */
+    private static volatile int sPlacedLeft = Integer.MIN_VALUE;
+    private static volatile int sPlacedRight = Integer.MIN_VALUE;
+    private static volatile int sPlacedSplit = -1;
+    private static volatile int sPlacedX0 = Integer.MIN_VALUE;
+    private static volatile int sPlacedX1 = Integer.MIN_VALUE;
+
+    /** Views whose glass is still being waited for, so a rebuild does not queue a second round. */
+    private static final Map<View, Boolean> sRetrying =
+            Collections.synchronizedMap(new WeakHashMap<View, Boolean>());
 
     private CornerShortcuts() {}
 
@@ -90,36 +119,132 @@ public final class CornerShortcuts {
         }
 
         android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        boolean split = ClockCollapse.padSplit();
         CornerLayout.Rect[] rects = CornerLayout.place(
                 dm.widthPixels, dm.heightPixels, dm.density,
-                ClockCollapse.padSplit(), !ClockCollapse.padLyricsOnRight());
+                split, !ClockCollapse.padLyricsOnRight());
         if (rects.length < 2) return;
 
+        // Nothing to do when the place and the actions are what they already are: re-dressing
+        // the glass on every look would fight the material it is wearing.
+        if (left == sPlacedLeft && right == sPlacedRight && (split ? 1 : 0) == sPlacedSplit
+                && rects[0].left == sPlacedX0 && rects[1].left == sPlacedX1) {
+            poll();
+            return;
+        }
+        sPlacedLeft = left;
+        sPlacedRight = right;
+        sPlacedSplit = split ? 1 : 0;
+        sPlacedX0 = rects[0].left;
+        sPlacedX1 = rects[1].left;
+        Xp.log(TAG + "placed: screen=" + dm.widthPixels + "x" + dm.heightPixels
+                + " split=" + split + " clockOnRight=" + !ClockCollapse.padLyricsOnRight()
+                + " left=" + rects[0].left + ".." + rects[0].right
+                + " right=" + rects[1].left + ".." + rects[1].right
+                + " top=" + rects[0].top);
+
         FrameLayout overlay = overlay(host);
-        overlay.removeAllViews();
-        add(overlay, ctx, rects[0], left);
-        add(overlay, ctx, rects[1], right);
+        if (!sGlyphsLogged) {
+            sGlyphsLogged = true;
+            Xp.log(TAG + "glyphs: camera="
+                    + CornerButton.resolvedIconName(ctx, CornerButton.CAMERA)
+                    + " torch=" + CornerButton.resolvedIconName(ctx, CornerButton.TORCH));
+        }
+        place(overlay, button(overlay, 0), rects[0], left, ctx);
+        place(overlay, button(overlay, 1), rects[1], right, ctx);
+        poll();
     }
 
-    private static void add(FrameLayout overlay, Context ctx, CornerLayout.Rect rect, int action) {
-        if (action == CornerButton.NONE) return;
-        CornerButton button = new CornerButton(ctx);
+    /**
+     * Looks at the placement again shortly, until the bottom area goes away. Cheap enough to
+     * leave running: one place() of two rects and a comparison, four times a second, and only
+     * while the keyguard's bottom area is on screen.
+     */
+    private static void poll() {
+        if (sPolling) return;
+        sPolling = true;
+        tick();
+    }
+
+    private static void tick() {
+        Gen.postDelayed(() -> {
+            View bottom = sBottom == null ? null : sBottom.get();
+            if (bottom == null || !bottom.isAttachedToWindow() || !Gen.live()) {
+                sPolling = false;
+                return;
+            }
+            try {
+                rebuild();
+            } catch (Throwable t) {
+                Xp.w(TAG + "poll failed: " + t);
+            }
+            tick();
+        }, POLL_MS);
+    }
+
+    /** The same button across rebuilds, so what it already wears is still there to be kept. */
+    private static CornerButton button(FrameLayout overlay, int index) {
+        CornerButton b = index == 0 ? sLeft : sRight;
+        if (b != null && b.getParent() == overlay) return b;
+        b = new CornerButton(overlay.getContext());
+        if (index == 0) sLeft = b; else sRight = b;
+        return b;
+    }
+
+    private static void place(FrameLayout overlay, CornerButton button, CornerLayout.Rect rect,
+                              int action, Context ctx) {
         button.setAction(action);
-        FrameLayout.LayoutParams lp =
-                new FrameLayout.LayoutParams(rect.width(), rect.height());
+        if (action == CornerButton.NONE) {
+            button.setVisibility(View.GONE);
+            return;
+        }
+        button.setVisibility(View.VISIBLE);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(rect.width(), rect.height());
         lp.leftMargin = rect.left;
         lp.topMargin = rect.top;
-        overlay.addView(button, lp);
+        if (button.getParent() == overlay) {
+            button.setLayoutParams(lp);
+        } else {
+            overlay.addView(button, lp);
+        }
         button.setOnClickListener(v -> fire(ctx, action));
-        dress(button.glass(), ctx);
+        dress(button, ctx);
     }
 
     /**
      * HyperLight's SFG soft glass when it is there, the OEM's own material when it is not, and a
-     * plain fill when neither can be read - the same order the islands fall back in.
+     * plain fill when neither can be read yet - the same order the islands fall back in.
+     *
+     * A miss is not final: the attempt that failed has just asked SystemUI to apply its effect
+     * once more, and the recipe that comes back is what the next try wears. Without the retries
+     * the buttons would sit on a plain fill until the OEM happened to call updateIcons() again.
      */
-    private static void dress(ImageView glass, Context ctx) {
+    private static void dress(CornerButton button, Context ctx) {
+        ImageView glass = button.glass();
+        if (tryDress(glass, ctx)) return;
+        if (Boolean.TRUE.equals(sRetrying.get(glass))) return;
+        sRetrying.put(glass, Boolean.TRUE);
+        retryDress(glass, ctx, 1);
+    }
+
+    private static void retryDress(ImageView glass, Context ctx, int attempt) {
+        if (attempt > RETRIES) {
+            sRetrying.remove(glass);
+            return;
+        }
+        Gen.postDelayed(() -> {
+            if (!glass.isAttachedToWindow() || tryDress(glass, ctx)) {
+                sRetrying.remove(glass);
+                return;
+            }
+            retryDress(glass, ctx, attempt + 1);
+        }, RETRY_MS);
+    }
+
+    private static boolean tryDress(ImageView glass, Context ctx) {
         try {
+            // A plain fill left by an earlier attempt would be drawn over the glass.
+            glass.setImageDrawable(null);
             boolean worn = HyperLightBridge.INSTANCE.applyIsland(
                     glass, null,
                     IslandMaterial.INSTANCE.currentGlassParams(ctx),
@@ -127,14 +252,17 @@ public final class CornerShortcuts {
                     0, 0, -1, 0f,
                     IslandMaterial.INSTANCE.isLightWallpaper(),
                     IslandMaterial.INSTANCE.isFullAod());
-            if (worn) return;
-            HyperLightBridge.INSTANCE.clearView(glass, null);
-            IslandMaterial.INSTANCE.replay(glass, sLoader);
+            if (!worn) {
+                HyperLightBridge.INSTANCE.clearView(glass, null);
+                IslandMaterial.INSTANCE.replay(glass, sLoader);
+            }
+            return true;
         } catch (Throwable t) {
-            Xp.w(TAG + "glass unavailable, plain fill instead: " + t);
+            Xp.log(TAG + "glass not ready: " + t);
             GradientDrawable fill = new GradientDrawable();
             fill.setColor(0x9E1F2324);
             glass.setImageDrawable(fill);
+            return false;
         }
     }
 
@@ -189,6 +317,8 @@ public final class CornerShortcuts {
     private static void drop(ViewGroup host) {
         FrameLayout o = sOverlay;
         sOverlay = null;
+        sLeft = null;
+        sRight = null;
         if (o != null && o.getParent() == host) host.removeView(o);
     }
 
@@ -196,7 +326,10 @@ public final class CornerShortcuts {
     public static void retire() {
         FrameLayout o = sOverlay;
         sOverlay = null;
+        sLeft = null;
+        sRight = null;
         sBottom = null;
+        sRetrying.clear();
         if (o == null) return;
         ViewGroup parent = o.getParent() instanceof ViewGroup ? (ViewGroup) o.getParent() : null;
         if (parent != null) parent.removeView(o);

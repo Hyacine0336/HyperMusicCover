@@ -52,6 +52,7 @@ internal object CornerShortcuts {
     private var placedX0 = Int.MIN_VALUE
     private var placedX1 = Int.MIN_VALUE
     private var syncedWanted = -1
+    private var lastNote = "not placed yet"
 
     @JvmStatic
     fun install(cl: ClassLoader) {
@@ -123,6 +124,12 @@ internal object CornerShortcuts {
             " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
             " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
             " left=${rects[0].left}..${rects[0].right} right=${rects[1].left}..${rects[1].right}")
+        lastNote = "screen=${dm.widthPixels}x${dm.heightPixels} plain=$plain split=$split" +
+            " stack=${stackState()} cc=${Main.controlCenterUp()}" +
+            " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
+            " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
+            " left=${rects[0].left}..${rects[0].right} right=${rects[1].left}..${rects[1].right}" +
+            " glyphs=${Settings.CORNER_LEFT.get()}/${Settings.CORNER_RIGHT.get()}"
 
         val host = overlay(root)
         if (!glyphsLogged) {
@@ -258,10 +265,13 @@ internal object CornerShortcuts {
         if (o != null && o.parent === host) host.removeView(o)
     }
 
+    /** What the last placement saw, for `op corners`. */
+    @JvmStatic
+    fun describe(): String = lastNote
+
     /** The hot reload's teardown: nothing of ours is left in the tree it inherited. */
     @JvmStatic
-    fun retire() {
-        val o = overlay
+    fun retire() {        val o = overlay
         overlay = null
         left = null
         right = null

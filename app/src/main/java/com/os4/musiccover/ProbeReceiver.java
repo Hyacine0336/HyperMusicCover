@@ -24,6 +24,7 @@ import com.os4.musiccover.lyrics.LockLyrics;
 import com.os4.musiccover.lyrics.LyricSource;
 import com.os4.musiccover.lyrics.LyriconSource;
 import com.os4.musiccover.lyrics.SuperLyricSource;
+import com.os4.musiccover.island.CornerShortcuts;
 import com.os4.musiccover.island.DateStatus;
 import com.os4.musiccover.island.MiniPlayerConfig;
 import com.os4.musiccover.island.MiniPlayerRuntime;
@@ -644,6 +645,11 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
             // phone whose logd keeps nothing below error level. --es grep x filters,
             // --ei n caps the count (default 40, kept small for the binder reply).
             setResultData(Xp.tail(i.getStringExtra("grep"), i.getIntExtra("n", 40)));
+        } else if ("corners".equals(op)) {
+            // What the corner shortcuts last placed, and the signals that decided it. Reading
+            // this is how the notification-centre rule is checked without parsing a log line
+            // the phone may not have kept.
+            setResultData(CornerShortcuts.describe());
         } else if ("lyricstate".equals(op)) {
             String st = LockLyrics.describe();
             Xp.log(Main.TAG + "lyrics: " + st);

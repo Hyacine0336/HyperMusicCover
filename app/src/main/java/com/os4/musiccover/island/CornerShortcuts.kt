@@ -1,6 +1,7 @@
 package com.os4.musiccover.island
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
@@ -12,6 +13,7 @@ import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import com.os4.musiccover.Gen
 import com.os4.musiccover.Main
+import com.os4.musiccover.PadLayout
 import com.os4.musiccover.Settings
 import com.os4.musiccover.Xp
 import com.os4.musiccover.clock.ClockCollapse
@@ -35,17 +37,28 @@ internal object CornerShortcuts {
     private const val TAG = "MCCorner: "
     private const val INJECTOR = "com.android.keyguard.injector.KeyguardBottomAreaInjector"
     private const val BOTTOM_VIEW = "mKeyguardBottomAreaView"
+    private const val PANEL = "com.android.systemui.shade.NotificationPanelViewController"
+
+    /** StatusBarState.KEYGUARD: the lock screen, with no shade over it. */
+    private const val BAR_KEYGUARD = 1
 
     /** How often the placement is looked at again; the split moves without announcing it. */
     private const val POLL_MS = 250L
 
     private var loader: ClassLoader? = null
     private var bottom: WeakReference<View>? = null
+
+    /** The bottom area's injector, for the starter the camera goes through. */
+    private var owner: WeakReference<Any>? = null
+
+    /** The notification panel's controller, the only live reading of the shade there is. */
+    private var panelRef: WeakReference<Any>? = null
     private var overlay: FrameLayout? = null
     private var left: Disc? = null
     private var right: Disc? = null
     private var polling = false
     private var glyphsLogged = false
+    private var lastFire = "none"
 
     private var placedLeft = Int.MIN_VALUE
     private var placedRight = Int.MIN_VALUE
@@ -65,6 +78,7 @@ internal object CornerShortcuts {
                 if (!Gen.live()) return@hookAll result
                 try {
                     val self = chain.thisObject
+                    if (self != null) owner = WeakReference(self)
                     val view = if (self == null) null else Xp.getObjectField(self, BOTTOM_VIEW) as? View
                     if (view != null) bottom = WeakReference(view)
                     rebuild()
@@ -76,6 +90,19 @@ internal object CornerShortcuts {
             Xp.log(TAG + "hooked $INJECTOR.updateIcons")
         } catch (t: Throwable) {
             Xp.w(TAG + "no $INJECTOR, corner shortcuts stay off: " + t)
+        }
+        // The panel controller is kept only to read its bar state; the shade's expansion alone is
+        // kept as the answer on a build that has no such controller to hook.
+        try {
+            val panel = Xp.findClass(PANEL, cl)
+            Xp.hookAllConstructors("sysui.corner.panel_ctor", panel) { chain ->
+                val made = chain.proceed()
+                val self = chain.thisObject
+                if (self != null) panelRef = WeakReference(self)
+                made
+            }
+        } catch (t: Throwable) {
+            Xp.w(TAG + "no $PANEL, the shade is read from its expansion alone: " + t)
         }
     }
 
@@ -90,6 +117,21 @@ internal object CornerShortcuts {
         if (!base.isAttachedToWindow) return
         val root = base.rootView as? ViewGroup ?: return
         val ctx = root.context
+        val dm = ctx.resources.displayMetrics
+
+        // A pad's own two discs, and in landscape only. A phone already has its own shortcut discs
+        // and would wear two pairs; nothing here is laid out for anything but the split either.
+        if (!padScreen(dm)) {
+            clear(root)
+            return
+        }
+        if (!PadLayout.isPadLandscape(dm.widthPixels, dm.heightPixels, dm.density)) {
+            // Portrait, or a foldable that is not a pad in landscape: nothing to wear, but keep
+            // looking, so a rotation back to landscape brings them again.
+            clear(root)
+            poll()
+            return
+        }
 
         syncHyperLight(ctx)
 
@@ -100,7 +142,6 @@ internal object CornerShortcuts {
             return
         }
 
-        val dm = ctx.resources.displayMetrics
         // Two behaviours, as the lock screen and the surfaces over it ask for different things:
         // on the plain lock screen the buttons follow the split; under the control centre or the
         // notification centre they stay at the screen's own corners. The glyph is worn either way.
@@ -146,18 +187,32 @@ internal object CornerShortcuts {
     /**
      * True while the control centre or the notification centre is over the lock screen.
      *
-     * The panels' own expansion is the signal: ShadeLayer hooks both of them - the notification
-     * panel's NotificationPanelExpansionAnimator and the control centre's expand delegate - and
-     * keeps how far each is open, 0 shut. The stack's own state is still read alongside, because
-     * it is what made the centre answer while nothing played, but it does not answer while music
-     * does: with a track on, the stack reads STACK under a pulled-down centre as well (measured,
-     * 2026-12-18). Main's view probe of the control centre is kept for a build where that hook is
-     * not in.
+     * The notification panel's own bar state is the reading: it is a live field, so it says what
+     * is in front now. The expansion ShadeLayer keeps is not - the OEM force-closes the panel on
+     * some paths without writing the last value back, and a lock screen with no panel over it then
+     * read 1.0 for the rest of the process (measured 2026-12-18, `op corners` on a plain lock
+     * screen). The stack's LIST is still read, because it is what made the centre answer while
+     * nothing played; it does not answer while music does.
      */
     private fun overlaid(): Boolean {
-        if (ShadeLayer.expansion() > 0.01f) return true
         if (Main.controlCenterUp()) return true
-        return stackState() == "LIST"
+        if (stackState() == "LIST") return true
+        val bar = panelBar()
+        return if (bar != null) bar != BAR_KEYGUARD else ShadeLayer.expansion() > 0.01f
+    }
+
+    /** The panel controller's StatusBarState, or null when there is no controller to ask. */
+    private fun panelBar(): Int? = try {
+        val self = panelRef?.get() ?: return null
+        Xp.getObjectField(self, "mBarState") as? Int
+    } catch (t: Throwable) {
+        null
+    }
+
+    /** Whether this is a pad at all, whichever way it is held. */
+    private fun padScreen(dm: android.util.DisplayMetrics): Boolean {
+        if (dm.widthPixels <= 0 || dm.heightPixels <= 0 || dm.density <= 0f) return false
+        return minOf(dm.widthPixels, dm.heightPixels) / dm.density >= PadLayout.MIN_TABLET_SW_DP
     }
 
     /** The notification stack's own state, or what it could not be read as. */
@@ -238,15 +293,66 @@ internal object CornerShortcuts {
     private fun fire(ctx: Context, action: Int) {
         try {
             if (action == Disc.CAMERA) {
-                val i = android.content.Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
-                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                ctx.startActivity(i)
+                val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                launch(i, ctx)
             } else if (action == Disc.TORCH) {
                 Disc.toggleTorch(ctx)
             }
         } catch (t: Throwable) {
             Xp.w(TAG + "action $action failed: " + t)
         }
+    }
+
+    /**
+     * Starts [intent] the way the lock screen's own shortcuts do: through the bottom area's
+     * ActivityStarter, whose startActivityDismissingKeyguard takes the keyguard down first, so
+     * the camera comes up on a locked pad as the system's own camera shortcut does. A plain start
+     * is the fallback for a build whose injector has no such starter.
+     */
+    private fun launch(intent: Intent, ctx: Context) {
+        val starter = activityStarter()
+        if (starter != null) {
+            val m = starter.javaClass.methods.firstOrNull {
+                it.name == "startActivityDismissingKeyguard" && it.parameterCount == 1
+                    && it.parameterTypes[0].isAssignableFrom(Intent::class.java)
+            }
+            if (m != null) {
+                try {
+                    m.invoke(starter, intent)
+                    lastFire = "starter"
+                    return
+                } catch (t: Throwable) {
+                    Xp.w(TAG + "startActivityDismissingKeyguard failed: " + t)
+                }
+            }
+        }
+        ctx.startActivity(intent)
+        lastFire = "plain"
+    }
+
+    /** The bottom area injector's own ActivityStarter, or null when it has none to give. */
+    private fun activityStarter(): Any? {
+        val self = owner?.get() ?: return null
+        var c: Class<*>? = self.javaClass
+        while (c != null) {
+            for (f in c.declaredFields) {
+                if (!f.name.lowercase().contains("activitystarter")
+                    && !f.type.name.contains("ActivityStarter")) continue
+                try {
+                    f.isAccessible = true
+                    val v = f.get(self) ?: continue
+                    if (v.javaClass.methods.any {
+                            it.name == "startActivityDismissingKeyguard" && it.parameterCount == 1
+                                && it.parameterTypes[0].isAssignableFrom(Intent::class.java)
+                        }) return v
+                } catch (t: Throwable) {
+                    // A field of another generation's injector; the next one may be the one.
+                }
+            }
+            c = c.superclass
+        }
+        return null
     }
 
     private fun overlay(host: ViewGroup): FrameLayout {
@@ -271,6 +377,16 @@ internal object CornerShortcuts {
         if (o != null && o.parent === host) host.removeView(o)
     }
 
+    /** Takes the discs off and forgets what was placed, so the next one is placed afresh. */
+    private fun clear(host: ViewGroup) {
+        drop(host)
+        placedLeft = Int.MIN_VALUE
+        placedRight = Int.MIN_VALUE
+        placedSplit = -1
+        placedX0 = Int.MIN_VALUE
+        placedX1 = Int.MIN_VALUE
+    }
+
     /**
      * What the corners are doing now, and what the last placement decided, for `op corners`.
      *
@@ -282,14 +398,15 @@ internal object CornerShortcuts {
     fun describe(): String {
         val dm = bottom?.get()?.rootView?.context?.resources?.displayMetrics
         val over = overlaid()
-        return "live: screen=${dm?.widthPixels}x${dm?.heightPixels} plain=${!over}" +
-            " split=${!over && ClockCollapse.padSplit()}" +
-            " shade=${ShadeLayer.expansion()} cc=${Main.controlCenterUp()}" +
-            " stack=${stackState()}" +
+        return "live: screen=${dm?.widthPixels}x${dm?.heightPixels}" +
+            " pad=${dm != null && padScreen(dm)}" +
+            " plain=${!over} split=${!over && ClockCollapse.padSplit()}" +
+            " bar=${panelBar() ?: "none"} shade=${ShadeLayer.expansion()}" +
+            " cc=${Main.controlCenterUp()} stack=${stackState()}" +
             " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
             " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
             " glyphs=${Settings.CORNER_LEFT.get()}/${Settings.CORNER_RIGHT.get()}" +
-            " || placed: $lastNote"
+            " fire=$lastFire || placed: $lastNote"
     }
 
     /** The hot reload's teardown: nothing of ours is left in the tree it inherited. */
@@ -299,6 +416,8 @@ internal object CornerShortcuts {
         left = null
         right = null
         bottom = null
+        owner = null
+        panelRef = null
         syncedWanted = -1
         polling = false
         val parent = o?.parent as? ViewGroup
@@ -450,6 +569,20 @@ internal object CornerShortcuts {
             } catch (t: Throwable) {
                 Xp.w(TAG + "material unavailable: " + t)
             }
+            glyph.setGlassOpacity(glassOpacity())
+        }
+
+        /**
+         * How opaque the glass under the glyph is: the strongest alpha among the blend colours the
+         * lock screen's own glass recipe puts on an element, 0 when there is no recipe to read.
+         */
+        private fun glassOpacity(): Int = try {
+            val colors = IslandMaterial.currentBlendColors(context) ?: return 0
+            var a = 0
+            for (c in colors) a = maxOf(a, (c ushr 24) and 0xFF)
+            a
+        } catch (t: Throwable) {
+            0
         }
 
         /** The glyph, drawn from Pad Link's paths and scaled into the disc. */
@@ -461,9 +594,18 @@ internal object CornerShortcuts {
                 color = Color.WHITE
             }
             private var action = NONE
+            private var alpha = 255
 
             fun setAction(a: Int) {
                 action = a
+                invalidate()
+            }
+
+            /** [glass] is the glass's own opacity, 0 unread. */
+            fun setGlassOpacity(glass: Int) {
+                // Always the more solid of the two, and never lighter than it used to be: the
+                // glyph has to read against whatever the glass lets through.
+                alpha = (glass + 45).coerceIn(240, 255)
                 invalidate()
             }
 
@@ -482,9 +624,7 @@ internal object CornerShortcuts {
                 val ox = (w - bw * k) / 2f - box[0] * k
                 val oy = (h - bh * k) / 2f - box[1] * k
                 paint.strokeWidth = maxOf(1.5f, side * 0.07f)
-                // Semi-transparent, and less so than the glass it sits on: the glyph has to read
-                // against whatever the glass is showing through.
-                paint.alpha = 235
+                paint.alpha = alpha
                 val path = Path()
                 for ((op, a) in ops) {
                     when (op) {

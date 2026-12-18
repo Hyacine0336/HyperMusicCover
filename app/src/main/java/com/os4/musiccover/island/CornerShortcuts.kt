@@ -131,32 +131,31 @@ internal object CornerShortcuts {
         poll()
     }
 
-    /** True while the control centre or the notification shade is over the lock screen. */
+    /**
+     * True while the control centre is over the lock screen.
+     *
+     * Only the control centre for now: the notification shade is probed and logged but not acted
+     * on, because a guessed view name that happens to be shown would hold the buttons at the
+     * screen's corners for good and the split would never be followed at all.
+     */
     private fun overlaid(): Boolean {
-        if (Main.controlCenterUp()) return true
-        if (shadeUp()) return true
-        val c = Main.sContainer
-        return c == null || !c.isShown()
+        shadeProbe()
+        return Main.controlCenterUp()
     }
 
     /**
-     * The notification shade, probed the way Main.controlCenterUp() probes the control centre.
-     * The name is not certain, so the first answer is logged; a name that is not there simply
-     * never answers and the buttons keep following the lock screen under it.
+     * What the notification shade's own views look like right now, logged once. The name is not
+     * certain; this is how the real one is found without risking the placement on a guess.
      */
-    private fun shadeUp(): Boolean {
+    private fun shadeProbe() {
+        if (shadeNameLogged) return
+        shadeNameLogged = true
+        val h = Main.sContainer?.resources?.displayMetrics?.heightPixels ?: 0
         for (name in SHADE_NAMES) {
-            val v = Main.findSysuiView(name) ?: continue
-            if (!shadeNameLogged) {
-                shadeNameLogged = true
-                Xp.log(TAG + "shade probe: $name found, shown=${v.isShown}")
-            }
-            if (v.isShown && v.width > 0 && v.height > 0) {
-                val h = v.height.toFloat() / (v.resources.displayMetrics.heightPixels.toFloat())
-                if (h > 0.5f) return true
-            }
+            val v = try { Main.findSysuiView(name) } catch (t: Throwable) { null } ?: continue
+            Xp.log(TAG + "shade probe: $name shown=${v.isShown} ${v.width}x${v.height}" +
+                " of $h")
         }
-        return false
     }
 
     private val SHADE_NAMES = arrayOf(
@@ -397,8 +396,10 @@ internal object CornerShortcuts {
 
         init {
             clipChildren = false
-            addView(glyph, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            // The element first, the glyph over it: the glass is drawn on the element and would
+            // paint over a glyph underneath, which is how the icon went missing.
             addView(element, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            addView(glyph, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             // Round at rest, as ShortcutDisc is: the glass draws its rim along this outline.
             val round = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {

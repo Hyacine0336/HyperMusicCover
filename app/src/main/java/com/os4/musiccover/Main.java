@@ -8,7 +8,7 @@ import com.os4.musiccover.clock.ClockGlass;
 import com.os4.musiccover.clock.ClockMove;
 import com.os4.musiccover.clock.ClockRoom;
 import com.os4.musiccover.clock.ClockViews;
-import com.os4.musiccover.corner.CornerShortcuts;
+import com.os4.musiccover.island.CornerShortcuts;
 import com.os4.musiccover.cover.AlbumArt;
 import com.os4.musiccover.cover.CoverCardLayer;
 import com.os4.musiccover.cover.CoverCardStyle;

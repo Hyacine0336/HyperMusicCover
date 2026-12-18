@@ -119,7 +119,8 @@ internal object CornerShortcuts {
         placedX0 = rects[0].left
         placedX1 = rects[1].left
         Xp.log(TAG + "placed: screen=${dm.widthPixels}x${dm.heightPixels} plain=$plain" +
-            " split=$split stack=${NumState.state()}" +
+            " split=$split stack=${stackState()} cc=${Main.controlCenterUp()}" +
+            " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
             " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
             " left=${rects[0].left}..${rects[0].right} right=${rects[1].left}..${rects[1].right}")
 
@@ -143,11 +144,14 @@ internal object CornerShortcuts {
      */
     private fun overlaid(): Boolean {
         if (Main.controlCenterUp()) return true
-        return try {
-            NumState.state() == "LIST"
-        } catch (t: Throwable) {
-            false
-        }
+        return stackState() == "LIST"
+    }
+
+    /** The notification stack's own state, or what it could not be read as. */
+    private fun stackState(): String = try {
+        NumState.state() ?: "unread"
+    } catch (t: Throwable) {
+        "threw"
     }
 
     private fun poll() {
@@ -440,11 +444,14 @@ internal object CornerShortcuts {
                 val bw = box[2] - box[0]
                 val bh = box[3] - box[1]
                 // The glyph's own box, centred in the disc with a margin, longest side fitted.
-                val side = minOf(w, h) * 0.56f
+                val side = minOf(w, h) * 0.44f
                 val k = side / maxOf(bw, bh)
                 val ox = (w - bw * k) / 2f - box[0] * k
                 val oy = (h - bh * k) / 2f - box[1] * k
-                paint.strokeWidth = maxOf(1.5f, side * 0.06f)
+                paint.strokeWidth = maxOf(1.5f, side * 0.07f)
+                // Semi-transparent, and less so than the glass it sits on: the glyph has to read
+                // against whatever the glass is showing through.
+                paint.alpha = 235
                 val path = Path()
                 for ((op, a) in ops) {
                     when (op) {

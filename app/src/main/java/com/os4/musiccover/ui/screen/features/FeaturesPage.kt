@@ -1,5 +1,4 @@
 package com.os4.musiccover.ui.screen.features
-
 import com.os4.musiccover.ui.util.nextCard
 import com.os4.musiccover.ui.util.AppCard
 import com.os4.musiccover.ui.util.firstCard

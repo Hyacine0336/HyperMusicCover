@@ -20,14 +20,10 @@ import com.os4.musiccover.fingerprint.FingerprintQuick;
 import com.os4.musiccover.fingerprint.InstallFingerprint;
 import com.os4.musiccover.hotreload.HotReload;
 import com.os4.musiccover.wallpaper.KeepDim;
-import com.os4.musiccover.lyrics.LocalLyrics;
 import com.os4.musiccover.lyrics.LockLyrics;
 import com.os4.musiccover.lyrics.LyricSource;
 import com.os4.musiccover.lyrics.LyriconSource;
-import com.os4.musiccover.lyrics.NcmLyrics;
-import com.os4.musiccover.lyrics.OnlineLyrics;
 import com.os4.musiccover.lyrics.SuperLyricSource;
-import com.os4.musiccover.lyrics.WebLyrics;
 import com.os4.musiccover.island.DateStatus;
 import com.os4.musiccover.island.MiniPlayerConfig;
 import com.os4.musiccover.island.MiniPlayerRuntime;
@@ -677,95 +673,10 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
             setResultData(LyriconSource.describe());
         } else if ("superlyric".equals(op)) {
             setResultData(SuperLyricSource.describe());
-        } else if ("local".equals(op)) {
-            // On a worker: this one reads the media database and then the file, and
-            // a broadcast receiver runs on the main thread.
-            final MediaController lw = Main.sWatched;
-            final java.io.File lf =
-                    new java.io.File(c.getFilesDir(), "mc_local.txt");
-            Gen.thread("MCLocalProbe", new Runnable() {
-                @Override
-                public void run() {
-                    // Its own thread: anything thrown here would take SystemUI down.
-                    try {
-                        describeLocal();
-                    } catch (Throwable t) {
-                        Xp.w(Main.TAG + "local probe failed: " + t);
-                    }
-                }
-
-                private void describeLocal() {
-                    String d = LocalLyrics.describe(Main.sAppCtx, lw);
-                    Xp.log(Main.TAG + "local: " + d);
-                    try {
-                        java.io.FileOutputStream os =
-                                new java.io.FileOutputStream(lf);
-                        os.write(d.getBytes("UTF-8"));
-                        os.close();
-                        lf.setReadable(true, false);
-                    } catch (Throwable t) {
-                        Xp.w(Main.TAG + "local write failed: " + t);
-                    }
-                }
-            });
-            setResultData("looking -> " + lf.getAbsolutePath());
         } else if ("metadump".equals(op)) {
             String d = LyricSource.dumpMetadata(Main.sWatched);
             Xp.log(Main.TAG + "metadump: " + d);
             setResultData(d);
-        } else if ("ncm".equals(op)) {
-            // What the by-name route makes of the playing session: the four fields
-            // it matches on, the terms it would search, every candidate with how far
-            // its duration sits from ours, and which one that proves. On a worker
-            // because it is two network round trips, so the answer cannot be this
-            // broadcast's result - it goes to a file, which is also the only form
-            // of it this phone can read back (the module's INFO log does not
-            // survive to logcat here).
-            final MediaController w = Main.sWatched;
-            // The four fields can also be given by hand, which is how a report of
-            // "this song never got lyrics" gets reproduced here without the song:
-            //   --es title .. --es artist .. --es album .. --el dur 252236
-            final boolean byHand = i.hasExtra("title") || i.hasExtra("artist")
-                    || i.hasExtra("album") || i.hasExtra("dur");
-            final String qTitle = i.getStringExtra("title");
-            final String qArtist = i.getStringExtra("artist");
-            final String qAlbum = i.getStringExtra("album");
-            final long qDur = i.getLongExtra("dur", 0L);
-            final java.io.File out = new java.io.File(c.getFilesDir(), "mc_ncm.txt");
-            Gen.thread("MCNcmProbe", new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        describeNcm();
-                    } catch (Throwable t) {
-                        Xp.w(Main.TAG + "ncm probe failed: " + t);
-                    }
-                }
-
-                private void describeNcm() {
-                    // All three catalogues, in one account. Which of them was asked
-                    // and what each one said is the whole question behind "this
-                    // song never got lyrics", and asking them one probe at a time
-                    // means three runs against three different minutes.
-                    NcmLyrics.Query q = byHand
-                            ? NcmLyrics.build(qTitle, qArtist, qAlbum, qDur)
-                            : NcmLyrics.queryOf(w);
-                    String d = (byHand
-                            ? NcmLyrics.describe(qTitle, qArtist, qAlbum, qDur)
-                            : NcmLyrics.describe(w)) + WebLyrics.describe(q)
-                            + OnlineLyrics.probe(w == null ? null : w.getPackageName(), q);
-                    Xp.log(Main.TAG + "ncm: " + d);
-                    try {
-                        java.io.FileOutputStream os = new java.io.FileOutputStream(out);
-                        os.write(d.getBytes("UTF-8"));
-                        os.close();
-                        out.setReadable(true, false);
-                    } catch (Throwable t) {
-                        Xp.w(Main.TAG + "ncm write failed: " + t);
-                    }
-                }
-            });
-            setResultData("searching -> " + out.getAbsolutePath());
         } else if ("features".equals(op)) {
             // What went in at start and what did not, one line per feature (FeatureHost):
             // answered and logged, like diag, so adb can read it without the app.

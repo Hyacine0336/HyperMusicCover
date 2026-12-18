@@ -27,12 +27,31 @@ final class Names {
     }
 
     /**
-     * NcmLyrics.folded, or the name as it is where that class cannot load - the JVM unit tests,
-     * whose android.jar stubs throw from its static initialiser.
+     * ICU's Traditional-Simplified transform, built once on first use; null where this build has
+     * none. Lazily rather than in a static field because the JVM unit tests run against
+     * android.jar stubs that throw from it, and a name compared as written is a better failure
+     * than every song with a character variant losing its lyrics.
      */
+    private static android.icu.text.Transliterator sTranslit;
+    private static boolean sTranslitTried;
+
+    /** Simplified script where the transform is there, the name as written where it is not. */
     static String fold(String s) {
         try {
-            return NcmLyrics.folded(s);
+            if (!sTranslitTried) {
+                sTranslitTried = true;
+                try {
+                    sTranslit = android.icu.text.Transliterator.getInstance("Traditional-Simplified");
+                } catch (Throwable t) {
+                    sTranslit = null;
+                }
+            }
+            android.icu.text.Transliterator t = sTranslit;
+            if (t == null) return s;
+            // Not thread-safe, and the lookups arrive on more than one thread.
+            synchronized (t) {
+                return t.transliterate(s);
+            }
         } catch (Throwable t) {
             return s;
         }

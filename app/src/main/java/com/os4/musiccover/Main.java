@@ -31,15 +31,11 @@ import com.os4.musiccover.hotreload.HotReload;
 import com.os4.musiccover.wallpaper.KeepDim;
 import com.os4.musiccover.Gen;
 
-import com.os4.musiccover.lyrics.LocalLyrics;
 import com.os4.musiccover.lyrics.LockLyrics;
 import com.os4.musiccover.lyrics.LyricSource;
 import com.os4.musiccover.lyrics.LyriconSource;
-import com.os4.musiccover.lyrics.NcmLyrics;
-import com.os4.musiccover.lyrics.OnlineLyrics;
 import com.os4.musiccover.lyrics.SuperLyricSource;
 import com.os4.musiccover.lyrics.TrackIdentity;
-import com.os4.musiccover.lyrics.WebLyrics;
 import com.os4.musiccover.island.DateStatus;
 import com.os4.musiccover.island.LockIslands;
 import com.os4.musiccover.island.MiniPlayerCollapseGesture;

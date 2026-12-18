@@ -1168,8 +1168,7 @@ public final class LyricSource {
             sb.append("  (session extras threw ").append(t).append(")\n");
         }
         sb.append("  -> id=").append(idOf(c))
-                .append(" lyricInfo=").append(lyricInfoOf(c) == null ? "no" : "yes")
-                .append("\n  -> by name: ").append(NcmLyrics.queryOf(c));
+                .append(" lyricInfo=").append(lyricInfoOf(c) == null ? "no" : "yes");
         return sb.toString();
     }
 

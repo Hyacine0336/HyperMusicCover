@@ -52,57 +52,6 @@ class TrackIdentityTest {
         assertFalse(t.songIsRead())
     }
 
-    // ------------------------------------------------------------------ the scoring
-
-    private fun candidate(title: String, artist: String) =
-        LyricMatch.Candidate("1", title, artist, "拾", 240_000L, null)
-
-    @Test
-    fun eachReadingScoresAndOnlyTheRightOnePasses() {
-        // A player not in the table, its TITLE moving with the singing: every reading tied at D.
-        val pkg = "com.example.player"
-        val first = id(pkg, "孤剑指尖谈笑", jianxin, "拾")
-        TrackIdentity.noteTitle(pkg, "孤剑指尖谈笑", first.songKey())
-        TrackIdentity.noteTitle(pkg, "握不住的执念", first.songKey())
-        TrackIdentity.noteTitle(pkg, "孤剑指尖谈笑", first.songKey())
-        val t = id(pkg, "孤剑指尖谈笑", jianxin, "拾")
-        assertTrue(t.titleIsLine())
-        assertFalse(t.certain())
-        // Tied with TITLE a line: ARTIST is what is searched.
-        assertNotEquals(TrackIdentity.AS_PUBLISHED, t.primary().shape)
-
-        val right = candidate("剑心", "张杰")
-        val scores = t.scored().associate { r ->
-            r.shape to LyricMatch.score(right, LyricMatch.Wanted(listOf(r), "", "", "拾", 240_000L, null))
-        }
-        assertEquals(55, scores[TrackIdentity.AS_PUBLISHED])
-        assertEquals(105, scores[TrackIdentity.SONG_FIRST])
-        assertEquals(25, scores[TrackIdentity.SONG_LAST])
-
-        val w = LyricMatch.Wanted(t.scored(), "", "", "拾", 240_000L, t)
-        val p = LyricMatch.best(listOf(candidate("孤剑指尖谈笑", "群星"), right), w)
-        assertTrue(p.passes())
-        assertEquals("剑心", p.candidate.title)
-        assertEquals(TrackIdentity.SONG_FIRST, p.reading.shape)
-
-        // Confirmed: the song from now on, and this player's direction learned.
-        val after = id(pkg, "握不住的执念", jianxin, "拾")
-        assertTrue(after.certain())
-        assertEquals("张杰", after.singer())
-        val next = id(pkg, "第一句", "下一首 - 另一位", "别的专辑", 200_000L)
-        assertEquals(listOf(TrackIdentity.SONG_FIRST),
-            next.readings.filter { it.split() }.map { it.shape })
-    }
-
-    @Test
-    fun aBareHyphenHalfScoresOnlyOnEquality() {
-        val t = id("com.example.none", "Lingering", "A-Lin", "")
-        val half = t.readings.first { it.exact && it.song == "Lin" }
-        val w = LyricMatch.Wanted(listOf(half), "", "", "", 0L, null)
-        // "Lin" is inside "Lingering" and "A" inside "Alina": containment would have given 80.
-        assertEquals(0, LyricMatch.score(LyricMatch.Candidate("1", "Lingering", "Alina", "", 0L, null), w))
-    }
-
     // ------------------------------------------------------------------ the other players
 
     @Test

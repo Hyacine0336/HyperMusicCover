@@ -4,7 +4,6 @@ import com.os4.musiccover.Xp;
 import com.os4.musiccover.Gen;
 
 import com.os4.musiccover.lyrics.LyricSource;
-import com.os4.musiccover.lyrics.NcmLyrics;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;

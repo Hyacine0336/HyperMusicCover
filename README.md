@@ -8,8 +8,8 @@
 
 [![Android](https://img.shields.io/badge/Android-17-3DDC84?logo=android&logoColor=white)](https://www.android.com/)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-orange)](./LICENSE)
-[![Downloads](https://img.shields.io/github/downloads/zyl6932/HyperMusicCover/total?label=Downloads&logo=github&logoColor=green&cacheSeconds=3600)](https://github.com/zyl6932/HyperMusicCover/releases)
-[![Stars](https://img.shields.io/github/stars/zyl6932/HyperMusicCover?label=Stars&logo=github&logoColor=yellow&cacheSeconds=3600)](https://github.com/zyl6932/HyperMusicCover/stargazers)
+[![Downloads](https://img.shields.io/github/downloads/Hyacine0336/HyperMusicCover/total?label=Downloads&logo=github&logoColor=green&cacheSeconds=3600)](https://github.com/Hyacine0336/HyperMusicCover/releases)
+[![Stars](https://img.shields.io/github/stars/Hyacine0336/HyperMusicCover?label=Stars&logo=github&logoColor=yellow&cacheSeconds=3600)](https://github.com/Hyacine0336/HyperMusicCover/stargazers)
 
 </div>
 
@@ -27,6 +27,17 @@ HyperMusicCover 是一个**澎湃 OS 4（HyperOS 4）** 的音乐锁屏模块，
 
 > 非官方应用，与小米、Apple 均无关联。本模块不提供、不内置任何音乐或歌词内容，播放与取词均来自你设备上已有的应用和服务。
 
+## 本分支
+
+这是 [zyl6932/HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) 的一个 fork，合并了 [XGMRXXC/HyperMusicCover](https://github.com/XGMRXXC/HyperMusicCover) 的 Pad 横屏分支，并在其之上做了下列改动：
+
+- **平板横屏锁屏角落快捷按钮**：左下角与右下角各一块圆形玻璃圆盘，可设为相机或手电筒。锁屏播放音乐时跟随分栏，位于时钟/通知半屏的左右下角；下拉通知中心或控制中心时回到整屏的左右下角。
+- **歌词源精简为 SuperLyric > Lyricon > session**：移除了歌词文件通道与全部在线通道（网易云 / QQ / 酷我 / 网页 / TTML），「在线歌词补充」开关随之移除。
+- **HyperLight SFG API 只使用柔光玻璃模式**，并修正了受管视图、息屏逐帧混色与观察者注销。
+- **移除「Pad 横屏适配」开关**：平板横屏分栏改为按屏幕尺寸自动判定，折叠屏沿用上游行为。
+
+下载见 [Releases](https://github.com/Hyacine0336/HyperMusicCover/releases)，版本号与上游保持同一线。
+
 ## 功能概览
 
 - **三种封面形态**：全屏封面、方形卡片、保留壁纸（只推时钟与歌词）
@@ -35,12 +46,14 @@ HyperMusicCover 是一个**澎湃 OS 4（HyperOS 4）** 的音乐锁屏模块，
 - **媒体卡片**：点击歌名暂停、方形卡片、滑动淡出，以及原生媒体卡与迷你播放器之间的形变
 - **锁屏超级岛**：并排 / 堆叠两种排列，普通通知按应用合并，支持高德导航、公交地铁逐站提醒和 AOD 显示
 - **通知与指纹**：隐藏锁屏指纹图案与动画、通知避让、通知下沉
+- **平板横屏**：歌词与时钟/通知各占半屏的分栏布局、三指左右滑动互换半屏及其联动动画、锁屏角落快捷按钮
 
 > 功能仍在持续调整中，实际可用功能会随版本产生变化。
 
 ## 兼容性与已知问题
 
 - **仅支持 HyperOS 4**。HyperOS 3 及其他 ROM 未适配
+- 平板横屏相关功能（分栏、角落快捷按钮、三指切边）**仅在平板横屏生效**，手机端不受影响
 
 <h2 align="center">软件界面预览</h2>
 
@@ -91,7 +104,7 @@ HyperMusicCover 是一个**澎湃 OS 4（HyperOS 4）** 的音乐锁屏模块，
 - 请遵守你所在地区的法律法规，以及所使用音乐服务与内容平台的服务条款和版权规定
 - 本项目不提供任何音乐、歌词或视频资源，也不对第三方来源的可用性、准确性负责
 - 因使用本模块造成的设备故障、数据丢失问题，作者不承担责任
-- 如你认为本项目侵犯了你的权益或违反许可证，请通过 [Issues](https://github.com/zyl6932/HyperMusicCover/issues) 联系
+- 如你认为本项目侵犯了你的权益或违反许可证，请通过 [Issues](https://github.com/Hyacine0336/HyperMusicCover/issues) 联系
 
 ## 许可证与第三方声明
 
@@ -110,24 +123,20 @@ HyperMusicCover 是一个**澎湃 OS 4（HyperOS 4）** 的音乐锁屏模块，
 - [miuix](https://github.com/compose-miuix-ui/miuix) — 设置界面使用的全部 Compose 组件与动效参数
 - [AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) — 液态玻璃组件库
 - [HyperChanger](https://github.com/ColdP/HyperChanger) — 景深限制解除、锁屏搭配数量上限与时钟冒号
-- [HyperLyrics Enhanced](https://github.com/juren233/HyperLyrics-Enhanced) — QQ 音乐取词与解密、TTML Hub 目录、歌曲匹配规则
+- [HyperLyrics Enhanced](https://github.com/juren233/HyperLyrics-Enhanced) — Lyricon 订阅键冲突的排查参考；原先的 QQ 音乐取词与解密、TTML Hub 目录、歌曲匹配规则已在本分支移除
 - [accompanist-lyrics-core](https://github.com/6xingyv/accompanist-lyrics-core) — TTML、LRC、YRC、KRC 解析
 - [InstallerX Revived](https://github.com/wxxsfxyzm/InstallerX-Revived) — 更新交给系统安装器、隐藏图标与拨号密令的做法
 - [ColorOS Live Lyrics Bridge](https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Bridge) — 动态封面的思路：从 Apple Music 页面取视频并在锁屏播放
 - [AMLL](https://github.com/amll-dev/applemusic-like-lyrics) / [amll-ttml-db](https://github.com/amll-dev/amll-ttml-db) — 歌词动画手感与逐字歌词数据
 - [AutoPickupIsland](https://github.com/Maga-King/AutoPickupIsland) — 取餐码的整套做法：ColorOS PCR 插件、云端品牌规则与卡片素材
 
-<div align="center">
-<a href="https://www.star-history.com/#zyl6932/HyperMusicCover&Date">
+### 本分支开发中用到的项目
 
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=zyl6932/HyperMusicCover&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=zyl6932/HyperMusicCover&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=zyl6932/HyperMusicCover&type=Date" />
- </picture>
-
-</a>
-</div>
+- [zyl6932/HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) — 上游，本分支的基础
+- [XGMRXXC/HyperMusicCover](https://github.com/XGMRXXC/HyperMusicCover) — Pad 横屏分支，已合并
+- [Lewewe/HyperMusicCover-Enhanced](https://github.com/Lewewe/HyperMusicCover-Enhanced) — 参考了其实现，未移植代码
+- [KiminonawaResa/HyperLight](https://github.com/KiminonawaResa/HyperLight) — SFG / 柔光玻璃 API 的接入依据
+- Pad Link（`com.padlockshortcuts`）— 角落快捷按钮的两枚图标矢量路径取自其 APK
 
 ---
 

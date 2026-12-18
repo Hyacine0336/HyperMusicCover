@@ -38,6 +38,8 @@ internal object CornerShortcuts {
     private const val INJECTOR = "com.android.keyguard.injector.KeyguardBottomAreaInjector"
     private const val BOTTOM_VIEW = "mKeyguardBottomAreaView"
     private const val PANEL = "com.android.systemui.shade.NotificationPanelViewController"
+    private const val KEYGUARD_MANAGER =
+        "com.android.systemui.statusbar.phone.StatusBarKeyguardViewManager"
 
     /** StatusBarState.KEYGUARD: the lock screen, with no shade over it. */
     private const val BAR_KEYGUARD = 1
@@ -48,17 +50,19 @@ internal object CornerShortcuts {
     private var loader: ClassLoader? = null
     private var bottom: WeakReference<View>? = null
 
-    /** The bottom area's injector, for the starter the camera goes through. */
-    private var owner: WeakReference<Any>? = null
-
     /** The notification panel's controller, the only live reading of the shade there is. */
     private var panelRef: WeakReference<Any>? = null
+
+    /** The keyguard's own manager, for the camera taking the lock screen down. */
+    private var keyguardRef: WeakReference<Any>? = null
     private var overlay: FrameLayout? = null
     private var left: Disc? = null
     private var right: Disc? = null
     private var polling = false
     private var glyphsLogged = false
     private var lastFire = "none"
+    private var lastGlass = -1
+    private var lastGlyph = -1
 
     private var placedLeft = Int.MIN_VALUE
     private var placedRight = Int.MIN_VALUE
@@ -78,7 +82,6 @@ internal object CornerShortcuts {
                 if (!Gen.live()) return@hookAll result
                 try {
                     val self = chain.thisObject
-                    if (self != null) owner = WeakReference(self)
                     val view = if (self == null) null else Xp.getObjectField(self, BOTTOM_VIEW) as? View
                     if (view != null) bottom = WeakReference(view)
                     rebuild()
@@ -103,6 +106,17 @@ internal object CornerShortcuts {
             }
         } catch (t: Throwable) {
             Xp.w(TAG + "no $PANEL, the shade is read from its expansion alone: " + t)
+        }
+        try {
+            val keyguard = Xp.findClass(KEYGUARD_MANAGER, cl)
+            Xp.hookAllConstructors("sysui.corner.keyguard_ctor", keyguard) { chain ->
+                val made = chain.proceed()
+                val self = chain.thisObject
+                if (self != null) keyguardRef = WeakReference(self)
+                made
+            }
+        } catch (t: Throwable) {
+            Xp.w(TAG + "no $KEYGUARD_MANAGER, the camera cannot take the keyguard down: " + t)
         }
     }
 
@@ -288,6 +302,8 @@ internal object CornerShortcuts {
         if (disc.parent === host) disc.layoutParams = lp else host.addView(disc, lp)
         disc.setOnClickListener { fire(ctx, action) }
         disc.dress(loader)
+        lastGlass = disc.glassAlpha
+        lastGlyph = disc.glyphAlpha
     }
 
     private fun fire(ctx: Context, action: Int) {
@@ -305,54 +321,45 @@ internal object CornerShortcuts {
     }
 
     /**
-     * Starts [intent] the way the lock screen's own shortcuts do: through the bottom area's
-     * ActivityStarter, whose startActivityDismissingKeyguard takes the keyguard down first, so
-     * the camera comes up on a locked pad as the system's own camera shortcut does. A plain start
-     * is the fallback for a build whose injector has no such starter.
+     * Takes the keyguard down without asking for anything, then starts [intent].
+     *
+     * StatusBarKeyguardViewManager.dismiss(authenticated, bypass) is the system's own "the user is
+     * authenticated" call - what a face unlock makes - and it is the only way out of a secure
+     * keyguard that does not put the bouncer up first. The camera then opens on an unlocked pad,
+     * as it does from a phone's lock screen shortcut.
      */
     private fun launch(intent: Intent, ctx: Context) {
-        val starter = activityStarter()
-        if (starter != null) {
-            val m = starter.javaClass.methods.firstOrNull {
-                it.name == "startActivityDismissingKeyguard" && it.parameterCount == 1
-                    && it.parameterTypes[0].isAssignableFrom(Intent::class.java)
-            }
-            if (m != null) {
-                try {
-                    m.invoke(starter, intent)
-                    lastFire = "starter"
-                    return
-                } catch (t: Throwable) {
-                    Xp.w(TAG + "startActivityDismissingKeyguard failed: " + t)
-                }
-            }
+        val took = takeKeyguardDown()
+        try {
+            ctx.startActivity(intent)
+            lastFire = "keyguard $took, started"
+        } catch (t: Throwable) {
+            lastFire = "keyguard $took, start failed: $t"
+            throw t
         }
-        ctx.startActivity(intent)
-        lastFire = "plain"
     }
 
-    /** The bottom area injector's own ActivityStarter, or null when it has none to give. */
-    private fun activityStarter(): Any? {
-        val self = owner?.get() ?: return null
+    /** What happened to the keyguard, for `op corners`. */
+    private fun takeKeyguardDown(): String {
+        val self = keyguardRef?.get() ?: return "no manager"
         var c: Class<*>? = self.javaClass
         while (c != null) {
-            for (f in c.declaredFields) {
-                if (!f.name.lowercase().contains("activitystarter")
-                    && !f.type.name.contains("ActivityStarter")) continue
-                try {
-                    f.isAccessible = true
-                    val v = f.get(self) ?: continue
-                    if (v.javaClass.methods.any {
-                            it.name == "startActivityDismissingKeyguard" && it.parameterCount == 1
-                                && it.parameterTypes[0].isAssignableFrom(Intent::class.java)
-                        }) return v
+            for (m in c.declaredMethods) {
+                if (m.name != "dismiss" || m.parameterCount != 2) continue
+                val p = m.parameterTypes
+                if (p[0] != Boolean::class.javaPrimitiveType
+                    || p[1] != Boolean::class.javaPrimitiveType) continue
+                return try {
+                    m.isAccessible = true
+                    m.invoke(self, true, false)
+                    "dismissed"
                 } catch (t: Throwable) {
-                    // A field of another generation's injector; the next one may be the one.
+                    "dismiss threw: $t"
                 }
             }
             c = c.superclass
         }
-        return null
+        return "no dismiss(boolean, boolean)"
     }
 
     private fun overlay(host: ViewGroup): FrameLayout {
@@ -406,6 +413,7 @@ internal object CornerShortcuts {
             " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
             " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
             " glyphs=${Settings.CORNER_LEFT.get()}/${Settings.CORNER_RIGHT.get()}" +
+            " glass=$lastGlass glyphAlpha=$lastGlyph" +
             " fire=$lastFire || placed: $lastNote"
     }
 
@@ -416,8 +424,8 @@ internal object CornerShortcuts {
         left = null
         right = null
         bottom = null
-        owner = null
         panelRef = null
+        keyguardRef = null
         syncedWanted = -1
         polling = false
         val parent = o?.parent as? ViewGroup
@@ -561,6 +569,14 @@ internal object CornerShortcuts {
             isClickable = a != NONE
         }
 
+        /** The glass's own opacity last read, -1 before the first dressing. */
+        var glassAlpha = -1
+            private set
+
+        /** The glyph's opacity last drawn at, -1 before the first dressing. */
+        var glyphAlpha = -1
+            private set
+
         /** The module's own material path, the one the islands and the phone's discs go through. */
         fun dress(cl: ClassLoader?) {
             if (cl == null) return
@@ -569,7 +585,8 @@ internal object CornerShortcuts {
             } catch (t: Throwable) {
                 Xp.w(TAG + "material unavailable: " + t)
             }
-            glyph.setGlassOpacity(glassOpacity())
+            glassAlpha = glassOpacity()
+            glyphAlpha = glyph.setGlassOpacity(glassAlpha)
         }
 
         /**
@@ -601,12 +618,16 @@ internal object CornerShortcuts {
                 invalidate()
             }
 
-            /** [glass] is the glass's own opacity, 0 unread. */
-            fun setGlassOpacity(glass: Int) {
-                // Always the more solid of the two, and never lighter than it used to be: the
-                // glyph has to read against whatever the glass lets through.
-                alpha = (glass + 45).coerceIn(240, 255)
+            /**
+             * [glass] is the glass's own opacity, 0 unread. Returns what the glyph is drawn at.
+             *
+             * A step above the glass, so the glyph is always the more solid of the two, and never
+             * so solid that it stops being a tint of the glass it sits on.
+             */
+            fun setGlassOpacity(glass: Int): Int {
+                alpha = (glass + 40).coerceIn(160, 215)
                 invalidate()
+                return alpha
             }
 
             override fun onDraw(canvas: Canvas) {

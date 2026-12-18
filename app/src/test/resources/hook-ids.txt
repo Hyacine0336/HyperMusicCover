@@ -61,6 +61,7 @@ sysui.clock.notif_y
 sysui.clock.palette
 sysui.clock.text_axis*
 sysui.clock.text_color
+sysui.corner.keyguard_ctor
 sysui.corner.panel_ctor
 sysui.corner.update_icons
 sysui.datestatus.classic_draw

@@ -646,9 +646,9 @@ final class ProbeReceiver extends ProbeGuard.Receiver {
             // --ei n caps the count (default 40, kept small for the binder reply).
             setResultData(Xp.tail(i.getStringExtra("grep"), i.getIntExtra("n", 40)));
         } else if ("corners".equals(op)) {
-            // What the corner shortcuts last placed, and the signals that decided it. Reading
-            // this is how the notification-centre rule is checked without parsing a log line
-            // the phone may not have kept.
+            // What the corner shortcuts are doing now, and what the last placement decided.
+            // Reading this is how the notification-centre rule is checked without parsing a log
+            // line the phone may not have kept.
             setResultData(CornerShortcuts.describe());
         } else if ("lyricstate".equals(op)) {
             String st = LockLyrics.describe();

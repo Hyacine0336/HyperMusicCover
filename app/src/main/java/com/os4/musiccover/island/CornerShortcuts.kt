@@ -16,6 +16,7 @@ import com.os4.musiccover.Settings
 import com.os4.musiccover.Xp
 import com.os4.musiccover.clock.ClockCollapse
 import com.os4.musiccover.corner.CornerLayout
+import com.os4.musiccover.shade.ShadeLayer
 import java.lang.ref.WeakReference
 
 /**
@@ -120,12 +121,13 @@ internal object CornerShortcuts {
         placedX0 = rects[0].left
         placedX1 = rects[1].left
         Xp.log(TAG + "placed: screen=${dm.widthPixels}x${dm.heightPixels} plain=$plain" +
-            " split=$split stack=${stackState()} cc=${Main.controlCenterUp()}" +
+            " split=$split shade=${ShadeLayer.expansion()} stack=${stackState()}" +
+            " cc=${Main.controlCenterUp()}" +
             " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
             " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
             " left=${rects[0].left}..${rects[0].right} right=${rects[1].left}..${rects[1].right}")
         lastNote = "screen=${dm.widthPixels}x${dm.heightPixels} plain=$plain split=$split" +
-            " stack=${stackState()} cc=${Main.controlCenterUp()}" +
+            " shade=${ShadeLayer.expansion()} stack=${stackState()} cc=${Main.controlCenterUp()}" +
             " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
             " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
             " left=${rects[0].left}..${rects[0].right} right=${rects[1].left}..${rects[1].right}" +
@@ -144,12 +146,16 @@ internal object CornerShortcuts {
     /**
      * True while the control centre or the notification centre is over the lock screen.
      *
-     * The control centre is Main's own probe; the notification centre is the stack's own state,
-     * LIST being the expanded list - the same reading LockIslands folds on and SpreadMotion
-     * spreads on. A keyguard whose resting state is already LIST would count as covered, which
-     * the placed log shows.
+     * The panels' own expansion is the signal: ShadeLayer hooks both of them - the notification
+     * panel's NotificationPanelExpansionAnimator and the control centre's expand delegate - and
+     * keeps how far each is open, 0 shut. The stack's own state is still read alongside, because
+     * it is what made the centre answer while nothing played, but it does not answer while music
+     * does: with a track on, the stack reads STACK under a pulled-down centre as well (measured,
+     * 2026-12-18). Main's view probe of the control centre is kept for a build where that hook is
+     * not in.
      */
     private fun overlaid(): Boolean {
+        if (ShadeLayer.expansion() > 0.01f) return true
         if (Main.controlCenterUp()) return true
         return stackState() == "LIST"
     }
@@ -265,9 +271,26 @@ internal object CornerShortcuts {
         if (o != null && o.parent === host) host.removeView(o)
     }
 
-    /** What the last placement saw, for `op corners`. */
+    /**
+     * What the corners are doing now, and what the last placement decided, for `op corners`.
+     *
+     * Both halves, because an unchanged placement is not placed again: the note alone says
+     * nothing about a state the buttons are sitting in unchanged, which is exactly what a centre
+     * pulled down over a lock screen that was already split looks like.
+     */
     @JvmStatic
-    fun describe(): String = lastNote
+    fun describe(): String {
+        val dm = bottom?.get()?.rootView?.context?.resources?.displayMetrics
+        val over = overlaid()
+        return "live: screen=${dm?.widthPixels}x${dm?.heightPixels} plain=${!over}" +
+            " split=${!over && ClockCollapse.padSplit()}" +
+            " shade=${ShadeLayer.expansion()} cc=${Main.controlCenterUp()}" +
+            " stack=${stackState()}" +
+            " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
+            " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
+            " glyphs=${Settings.CORNER_LEFT.get()}/${Settings.CORNER_RIGHT.get()}" +
+            " || placed: $lastNote"
+    }
 
     /** The hot reload's teardown: nothing of ours is left in the tree it inherited. */
     @JvmStatic

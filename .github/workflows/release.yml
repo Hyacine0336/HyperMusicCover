@@ -42,21 +42,19 @@ jobs:
           set -euo pipefail
           tag="${{ inputs.tag || github.ref_name }}"
           name="${tag#v}"
-          # Three parts, checked before splitting. "0.03" would otherwise split to minor 03 and
-          # patch 03, pass the numeric test below, and publish versionCode 303 - a number that no
-          # later v0.0.x could ever climb over.
-          case "$name" in
-            *.*.*) ;;
-            *) echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH"; exit 1 ;;
-          esac
-          major="${name%%.*}"
-          rest="${name#*.}"
-          minor="${rest%%.*}"
-          patch="${rest#*.}"
-          for part in "$major" "$minor" "$patch"; do
+          # Three parts, or four with a build number on the end (v0.9.63.1). Every part is checked
+          # before it is used: "0.03" would otherwise split to minor 03 and patch 03, pass the
+          # numeric test below, and publish a versionCode no later v0.0.x could ever climb over.
+          IFS=. read -r major minor patch build <<< "$name"
+          if [ -z "${major:-}" ] || [ -z "${minor:-}" ] || [ -z "${patch:-}" ]; then
+            echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH[.BUILD]"
+            exit 1
+          fi
+          build="${build:-0}"
+          for part in "$major" "$minor" "$patch" "$build"; do
             case "$part" in
               ''|*[!0-9]*)
-                echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH"
+                echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH[.BUILD]"
                 exit 1 ;;
             esac
           done
@@ -67,7 +65,7 @@ jobs:
           # Releases up to 0.7.8 were cut without it (708), and every later code is above that.
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "code=$(( (major * 10000 + minor * 100 + patch) * 1000 ))" >> "$GITHUB_OUTPUT"
+          echo "code=$(( (major * 10000 + minor * 100 + patch) * 1000 + build ))" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with:

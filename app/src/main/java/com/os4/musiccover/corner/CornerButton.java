@@ -62,10 +62,20 @@ final class CornerButton extends FrameLayout {
         return glass;
     }
 
-    void setAction(int action) {
+    /**
+     * What a tap does; the values Settings.CORNER_LEFT and CORNER_RIGHT hold.
+     *
+     * @param oemIcon the lock screen's own picture for this action when this device has one;
+     *                null otherwise, and the glyph is then looked up by name
+     */
+    void setAction(int action, Drawable oemIcon) {
         setClickable(action != NONE);
         if (action == NONE) {
             icon.setImageDrawable(null);
+            return;
+        }
+        if (oemIcon != null) {
+            icon.setImageDrawable(oemIcon);
             return;
         }
         Drawable glyph = systemGlyph(getContext(), action == CAMERA ? CAMERA_ICONS : TORCH_ICONS);

@@ -4036,7 +4036,7 @@ public class Main extends XposedModule {
      * Falling back to false when the tree cannot be resolved keeps the tap working on a build
      * that renamed these views, rather than silently switching the whole feature off.
      */
-    static boolean controlCenterUp() {
+    public static boolean controlCenterUp() {
         View cc = findSysuiView("control_center_container");
         if (!(cc instanceof ViewGroup)) return false;
         View content = findByName(cc, "content_container");

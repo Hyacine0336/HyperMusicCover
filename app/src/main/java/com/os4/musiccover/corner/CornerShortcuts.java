@@ -2,6 +2,7 @@ package com.os4.musiccover.corner;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCharacteristics;
@@ -13,6 +14,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import com.os4.musiccover.Gen;
+import com.os4.musiccover.Main;
 import com.os4.musiccover.Settings;
 import com.os4.musiccover.Xp;
 import com.os4.musiccover.clock.ClockCollapse;
@@ -130,7 +132,9 @@ public final class CornerShortcuts {
         }
 
         android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
-        boolean split = ClockCollapse.padSplit();
+        // The control centre lies over the lock screen rather than being a part of it, so the
+        // buttons stay where the pad puts them instead of following the split under it.
+        boolean split = ClockCollapse.padSplit() && !Main.controlCenterUp();
         CornerLayout.Rect[] rects = CornerLayout.place(
                 dm.widthPixels, dm.heightPixels, dm.density,
                 split, !ClockCollapse.padLyricsOnRight());
@@ -155,17 +159,65 @@ public final class CornerShortcuts {
                 + " top=" + rects[0].top);
 
         FrameLayout overlay = overlay(host);
+        Drawable[] oem = oemIcons(bottom, ctx);
         if (!sGlyphsLogged) {
             sGlyphsLogged = true;
-            Xp.log(TAG + "glyphs: camera="
-                    + CornerButton.resolvedIconName(ctx, CornerButton.CAMERA)
+            Xp.log(TAG + "glyphs: oemLeft=" + (oem[0] != null) + " oemRight=" + (oem[1] != null)
+                    + " camera=" + CornerButton.resolvedIconName(ctx, CornerButton.CAMERA)
                     + " torch=" + CornerButton.resolvedIconName(ctx, CornerButton.TORCH)
                     + " blur=" + dimen(ctx, "notification_glass_small_blur_max_radius", 36)
                     + "/" + dimen(ctx, "notification_glass_big_blur_max_radius", 500));
         }
-        place(overlay, button(overlay, 0), rects[0], left, ctx);
-        place(overlay, button(overlay, 1), rects[1], right, ctx);
+        place(overlay, button(overlay, 0), rects[0], left, oem[0], ctx);
+        place(overlay, button(overlay, 1), rects[1], right, oem[1], ctx);
         poll();
+    }
+
+    /**
+     * The lock screen's own pictures for its two shortcuts, when this device has them.
+     *
+     * The islands never load a glyph of their own: the buttons are the lock screen's, drawn as
+     * ever, and only a glass disc goes on top. Taking the picture off the same views is what
+     * makes these buttons carry the same icon the phone's shortcuts do.
+     */
+    private static Drawable[] oemIcons(View bottom, Context ctx) {
+        return new Drawable[]{
+                oemIcon(bottom, ctx, new String[]{
+                        "shortcut_view_left", "shortcut_view_left_layout", "left_shortcut"}),
+                oemIcon(bottom, ctx, new String[]{
+                        "shortcut_view_right", "shortcut_view_right_layout", "right_shortcut"}),
+        };
+    }
+
+    private static Drawable oemIcon(View root, Context ctx, String[] names) {
+        for (String name : names) {
+            try {
+                int id = ctx.getResources().getIdentifier(name, "id", "com.android.systemui");
+                if (id == 0) continue;
+                View v = root.findViewById(id);
+                if (v == null) continue;
+                Drawable d = findDrawable(v);
+                if (d != null) return d.mutate();
+            } catch (Throwable ignored) {
+                // Try the next name; a view that will not answer is the same as one not there.
+            }
+        }
+        return null;
+    }
+
+    private static Drawable findDrawable(View v) {
+        if (v instanceof ImageView) {
+            Drawable d = ((ImageView) v).getDrawable();
+            if (d != null) return d;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                Drawable d = findDrawable(g.getChildAt(i));
+                if (d != null) return d;
+            }
+        }
+        return null;
     }
 
     /**
@@ -205,8 +257,8 @@ public final class CornerShortcuts {
     }
 
     private static void place(FrameLayout overlay, CornerButton button, CornerLayout.Rect rect,
-                              int action, Context ctx) {
-        button.setAction(action);
+                              int action, Drawable oemIcon, Context ctx) {
+        button.setAction(action, oemIcon);
         if (action == CornerButton.NONE) {
             button.setVisibility(View.GONE);
             return;

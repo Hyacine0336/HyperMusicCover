@@ -57,7 +57,7 @@ internal class ShortcutDiscs(
     private val discUnit = FloatArray(4)
     private val discRest = FloatArray(2)
 
-    fun button(side: Int) = if (side == 0) views.left else views.right
+    fun button(side: Int): View? = if (side == 0) views.left else views.right
 
     /** A disc is a circle as tall as the pill. */
     fun discDiameter(): Int = views.dp(MiniPlayerConfig.visibleHeightDp(rowState.config.toString()))
@@ -83,13 +83,18 @@ internal class ShortcutDiscs(
      * Which disc's button a point is on, if its disc is showing: the icon, or the
      * shortcut_view_*_layout around it, which is what takes the tap.
      */
-    fun discAt(x: Float, y: Float): Int? = (0..1).firstOrNull {
-        if (discs[it]?.visibility != View.VISIBLE) return@firstOrNull false
-        val icon = button(it)
-        val frame = (icon.parent as? View)?.takeIf { p ->
-            runCatching { p.resources.getResourceEntryName(p.id) }.getOrNull()?.endsWith("_layout") == true
+    fun discAt(x: Float, y: Float): Int? {
+        if (views.left == null && views.right == null) {
+            return CornerShortcuts.hitDisc(x, y)
         }
-        views.onButton(icon, x, y) || frame != null && views.onButton(frame, x, y)
+        return (0..1).firstOrNull {
+            if (discs[it]?.visibility != View.VISIBLE) return@firstOrNull false
+            val icon = button(it) ?: return@firstOrNull false
+            val frame = (icon.parent as? View)?.takeIf { p ->
+                runCatching { p.resources.getResourceEntryName(p.id) }.getOrNull()?.endsWith("_layout") == true
+            }
+            views.onButton(icon, x, y) || frame != null && views.onButton(frame, x, y)
+        }
     }
 
     /**
@@ -99,6 +104,27 @@ internal class ShortcutDiscs(
      * animation matrix, which the OEM does not write and drawnCentre does not read.
      */
     fun updateDiscs() {
+        val padMode = views.left == null && views.right == null
+        if (padMode) {
+            binding.applyInk()
+            val d = discDiameter()
+            squeezeScene(d.toFloat())
+            val padRects = CornerShortcuts.activeDiscRectsIn(views.host)
+            for (side in 0..1) {
+                if (padRects[side] == null) {
+                    CornerShortcuts.clearSqueeze(side)
+                    continue
+                }
+                val outward = if (side == 0) -1f else 1f
+                CornerShortcuts.applySqueeze(
+                    side,
+                    outward * squeeze.discShift(side) * d,
+                    squeeze.discScaleX(side),
+                    squeeze.discScaleY(side),
+                )
+            }
+            return
+        }
         // First, so that the discs below see the buttons as they will be drawn.
         holdButtonsThroughDoze()
         binding.applyInk()
@@ -112,7 +138,7 @@ internal class ShortcutDiscs(
         val placed = views.followHost.invert(views.hostInverse) && discToScreen.invert(discInverse)
         for (side in 0..1) {
             val button = button(side)
-            val shown = placed && discsWanted && button.isShown && button.width > 0 && button.height > 0
+            val shown = placed && discsWanted && button != null && button.isShown && button.width > 0 && button.height > 0
             var disc = discs[side]
             if (!shown) {
                 if (disc != null && disc.visibility != View.GONE) disc.visibility = View.GONE
@@ -139,7 +165,7 @@ internal class ShortcutDiscs(
         // the discs are a frame behind the pill that is pushing them.
         squeezeScene(d.toFloat())
         for (side in 0..1) {
-            val button = button(side)
+            val button = button(side) ?: continue
             val disc = discs[side]?.takeIf { it.visibility == View.VISIBLE } ?: continue
             // In the disc's own parent's pixels: whatever that parent is doing - the doze's zoom
             // on keyguard_root_view - the disc is already drawn with.
@@ -219,7 +245,8 @@ internal class ShortcutDiscs(
         // The lower of the two chains as the doze left it this frame, before it is put back.
         var natural = 1f
         for (side in 0..1) {
-            var v: View? = findImage(button(side)) ?: button(side)
+            val b = button(side) ?: continue
+            var v: View? = findImage(b) ?: b
             while (v != null && v !== root && v !== views.host) {
                 natural = min(natural, v.alpha * v.transitionAlpha)
                 if (v.alpha < 1f) v.alpha = 1f
@@ -273,9 +300,17 @@ internal class ShortcutDiscs(
      * (or a morph's container as drawn) and each showing disc on its button's laid-out centre.
      */
     private fun squeezeScene(d: Float) {
+        val padMode = views.left == null && views.right == null
+        val padRects = if (padMode) CornerShortcuts.activeDiscRectsIn(views.host) else null
         fun disc(side: Int): CoverMorphMotion.Box? {
+            if (padMode) {
+                val r = padRects?.get(side) ?: return null
+                return CoverMorphMotion.Box(r.left.toFloat(), r.top.toFloat(),
+                    r.width().toFloat(), r.height().toFloat())
+            }
             if (discs[side]?.visibility != View.VISIBLE) return null
-            views.restCentre(button(side), discRest)
+            val b = button(side) ?: return null
+            views.restCentre(b, discRest)
             return CoverMorphMotion.Box(discRest[0] - d / 2f, discRest[1] - d / 2f, d, d)
         }
         val hostXY = IntArray(2).also(views.host::getLocationOnScreen)
@@ -355,9 +390,13 @@ internal class ShortcutDiscs(
     }
 
     private fun clearButtonSqueeze(side: Int) {
+        if (views.left == null && views.right == null) {
+            CornerShortcuts.clearSqueeze(side)
+            return
+        }
         if (!buttonSqueezeSet[side]) return
         buttonSqueezeSet[side] = false
-        button(side).setAnimationMatrix(null)
+        button(side)?.setAnimationMatrix(null)
     }
 
     /** How much a view is scaled on screen, every ancestor's transform included. */
@@ -413,11 +452,13 @@ internal class ShortcutDiscs(
         }
     }
     fun shortcutGeometry(): FloatArray? {
-        if (views.host.width <= 0 || views.left.width <= 0 || views.right.width <= 0) return null
-        val l = views.restCentre(views.left)
-        val r = views.restCentre(views.right)
-        val li = iconSize(views.left)
-        val ri = iconSize(views.right)
+        val lBtn = views.left ?: return null
+        val rBtn = views.right ?: return null
+        if (views.host.width <= 0 || lBtn.width <= 0 || rBtn.width <= 0) return null
+        val l = views.restCentre(lBtn)
+        val r = views.restCentre(rBtn)
+        val li = iconSize(lBtn)
+        val ri = iconSize(rBtn)
         return floatArrayOf(views.host.width.toFloat(), l[0], l[1], li[0], li[1], r[0], r[1], ri[0], ri[1])
     }
 
@@ -497,7 +538,7 @@ internal class ShortcutDiscs(
      */
     fun discParent(): ViewGroup {
         val root = views.followRoot?.get() as? ViewGroup ?: return views.host
-        var v: View? = views.left
+        var v: View? = views.left ?: views.bottomAnchor
         while (v != null && v !== views.host) {
             if (v === root) return root
             v = v.parent as? View

@@ -48,4 +48,15 @@ class MiniPlayerGeometryTest {
         assertEquals(129f, backBottom)
     }
 
+    @Test fun padSplitCentersWithinHalfWidthAndClearsCornerDiscs() {
+        // 2560x1600 Pad at density 2: right half centerX = 1920, discs at 1376 and 2464.
+        val rightHalfWidth = MiniPlayerGeometry.widthPx(560, 2560, 1920f, 24)
+        assertTrue(rightHalfWidth <= 560)
+        val cleared = MiniPlayerGeometry.clearOfDiscsPx(
+            rightHalfWidth, 1920f, 1376f, 2464f, 96f, 16f, 280
+        )
+        assertTrue(cleared >= 280)
+        assertTrue(1920f - cleared / 2f >= 1376f + 48f + 16f - 1f)
+        assertTrue(1920f + cleared / 2f <= 2464f - 48f - 16f + 1f)
+    }
 }

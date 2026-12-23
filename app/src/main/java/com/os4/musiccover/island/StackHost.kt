@@ -1137,13 +1137,13 @@ internal class StackHost(
     /** keyguard_bottom_area above the torch, and keyguard_root_view above that. */
     internal fun findRow(): View? {
         var row: View? = null
-        var v: View? = views.left
+        var v: View? = views.left ?: views.bottomAnchor
         while (v != null && v !== views.host) {
             val name = runCatching { v.resources.getResourceEntryName(v.id) }.getOrNull()
             if (name == "keyguard_bottom_area" && row == null) row = v
             if (name == "keyguard_root_view") edits.followRoot = WeakReference(v)
             v = v.parent as? View
         }
-        return row ?: views.left.parent as? View
+        return row ?: views.left?.parent as? View ?: views.bottomAnchor
     }
 }

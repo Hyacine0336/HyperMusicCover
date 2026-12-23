@@ -19,6 +19,10 @@ internal object MiniPlayerScene {
     @Volatile var keyguardGoingAway = false
         private set
     @Volatile private var keyguardGoingAwayAt = 0L
+    @Volatile var keyguardOccluded = false
+        private set
+    @Volatile var statusBarState: Int = -1
+        private set
     @Volatile var aodActive = false
         private set
     @Volatile private var fullScreenAod = false
@@ -63,10 +67,17 @@ internal object MiniPlayerScene {
         hook("sysui.mini.scene.keyguard_state",
             "com.android.systemui.statusbar.policy.KeyguardStateControllerImpl", "notifyKeyguardState") {
             if (it.firstOrNull() == true) setKeyguardGoingAway(false)
+            val occluded = it.getOrNull(1) == true
+            setKeyguardOccluded(occluded)
         }
         hook("sysui.mini.scene.dozing",
             "com.android.systemui.statusbar.StatusBarStateControllerImpl", "setIsDozing") {
             setAodActive(it.firstOrNull() == true)
+        }
+        hook("sysui.mini.scene.bar_state",
+            "com.android.systemui.statusbar.StatusBarStateControllerImpl", "setState") {
+            val state = it.firstOrNull() as? Int
+            if (state != null) setStatusBarState(state)
         }
         hook("sysui.mini.scene.editor",
             "com.android.keyguard.editor.KeyguardEditorHelper", "setEditorState") {
@@ -91,12 +102,26 @@ internal object MiniPlayerScene {
         if (editorActive == active) return
         editorActive = active
         MiniPlayerRuntime.refresh()
+        CornerShortcuts.onSceneChanged()
     }
 
     private fun setControlCenterActive(active: Boolean) {
         if (controlCenterActive == active) return
         controlCenterActive = active
         MiniPlayerRuntime.refresh()
+        CornerShortcuts.onSceneChanged()
+    }
+
+    private fun setKeyguardOccluded(occluded: Boolean) {
+        if (keyguardOccluded == occluded) return
+        keyguardOccluded = occluded
+        CornerShortcuts.onSceneChanged()
+    }
+
+    private fun setStatusBarState(state: Int) {
+        if (statusBarState == state) return
+        statusBarState = state
+        CornerShortcuts.onSceneChanged()
     }
 
     private fun setAodActive(active: Boolean) {
@@ -113,6 +138,7 @@ internal object MiniPlayerScene {
         DateStatus.onAodChanged()
         if (!active) MiniPlayerRuntime.aodEnded()
         MiniPlayerRuntime.refresh()
+        CornerShortcuts.onSceneChanged()
     }
 
     private fun setKeyguardGoingAway(goingAway: Boolean) {
@@ -124,6 +150,7 @@ internal object MiniPlayerScene {
         keyguardGoingAwayAt = if (goingAway) android.os.SystemClock.uptimeMillis() else 0L
         if (goingAway) MiniPlayerRuntime.forgetRestoreScene()
         MiniPlayerRuntime.refresh()
+        CornerShortcuts.onSceneChanged()
     }
 
     /**

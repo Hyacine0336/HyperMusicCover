@@ -45,9 +45,10 @@ import org.json.JSONObject
 
 /** Owns one mini player for each live keyguard shortcut host. */
 object MiniPlayerRuntime {
-    private data class Held(val left: View, val right: View, val controller: MiniPlayerController,
+    private data class Held(val left: View?, val right: View?, val controller: MiniPlayerController,
                             val listener: View.OnAttachStateChangeListener? = null,
-                            val shortcutDetach: View.OnAttachStateChangeListener? = null)
+                            val shortcutDetach: View.OnAttachStateChangeListener? = null,
+                            val bottomAnchor: View? = null)
 
     /** One thread for scaling artwork, so a track change never decodes on the main thread. */
     internal val artWorker: java.util.concurrent.ExecutorService =
@@ -91,7 +92,19 @@ object MiniPlayerRuntime {
     @Volatile private var hyperLightGlassSaved: Boolean? = null
 
     /** Whether lock screen islands and shortcut discs should use HyperLight 1.2.5+ SFG/LiquidGlass API. */
-    internal fun hyperLightGlassEnabled(): Boolean {
+    internal fun hyperLightGlassEnabled(allowWithoutMiniPlayer: Boolean = false): Boolean {
+        if (allowWithoutMiniPlayer) {
+            val ctx = Main.sAppCtx ?: return false
+            val on = JSONObject(configJson(ctx)).optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS)
+            if (on) {
+                HyperLightBridge.setOwnerEnabled("corners", ctx, true) {
+                    bumpGeneration(BUMP_HYPERLIGHT)
+                    refreshSoon()
+                    CornerShortcuts.onMaterialChanged()
+                }
+            }
+            return on
+        }
         hyperLightGlassSaved?.let { return it }
         val ctx = Main.sAppCtx ?: return false
         val config = JSONObject(configJson(ctx))
@@ -99,9 +112,10 @@ object MiniPlayerRuntime {
             config.optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS)).also {
             hyperLightGlassSaved = it
             if (it) {
-                HyperLightBridge.syncEnabled(ctx, true) {
+                HyperLightBridge.setOwnerEnabled("mini", ctx, true) {
                     bumpGeneration(BUMP_HYPERLIGHT)
                     refreshSoon()
+                    CornerShortcuts.onMaterialChanged()
                 }
             }
         }
@@ -153,9 +167,10 @@ object MiniPlayerRuntime {
             parsed.optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS)
         val hlGlassChanged = hlGlass != hyperLightGlassSaved
         hyperLightGlassSaved = hlGlass
-        HyperLightBridge.syncEnabled(context, hlGlass) {
+        HyperLightBridge.setOwnerEnabled("mini", context, hlGlass) {
             bumpGeneration(BUMP_HYPERLIGHT)
             refreshSoon()
+            CornerShortcuts.onMaterialChanged()
         }
         if (hlGlassChanged) {
             if (!hlGlass) {
@@ -164,6 +179,7 @@ object MiniPlayerRuntime {
                 }
             }
             bumpGeneration(BUMP_HYPERLIGHT)
+            CornerShortcuts.onMaterialChanged()
         }
         syncNotificationGrouping(context)
         lastRoot?.get()?.let { root -> root.post { attach(root, lastShortcutController?.get()) } }
@@ -336,6 +352,27 @@ object MiniPlayerRuntime {
                 result
             }
         }.onFailure { Xp.w("MCMini: shortcut hook unavailable, no mini player: $it") }
+        // Tablet fallback: HyperOS Pads lack phone bottom shortcut views, so mount off
+        // KeyguardBottomAreaInjector.mKeyguardBottomAreaView when running on a tablet.
+        runCatching {
+            val injector = Xp.findClass(
+                "com.android.keyguard.injector.KeyguardBottomAreaInjector", classLoader)
+            Xp.hookAll("sysui.mini.pad_bottom_area", injector, "updateIcons") { chain ->
+                val result = chain.proceed()
+                val self = chain.thisObject ?: return@hookAll result
+                val view = runCatching {
+                    Xp.getObjectField(self, "mKeyguardBottomAreaView") as? View
+                }.getOrNull() ?: return@hookAll result
+                if (view.isAttachedToWindow && isPadShortcutlessHost(view)) {
+                    val host = view.rootView as? ViewGroup
+                    val existing = host?.let { synchronized(controllers) { controllers[it] } }
+                    if (existing == null || (existing.left == null && existing.right == null)) {
+                        scheduleInstall(view, null, immediate = false)
+                    }
+                }
+                result
+            }
+        }.onFailure { Xp.w("MCMini: pad bottom area hook unavailable: $it") }
         // The lock screen's list scrolling under the finger, wherever the gesture started -
         // between rows too, where the card swipe never sees it: the rows are the list's again.
         runCatching {
@@ -1124,11 +1161,30 @@ object MiniPlayerRuntime {
     /** Last time a detached shortcut row asked for a rebind, to keep preDraw from scanning every frame. */
     private var lastRebindAt = 0L
 
+    private fun isPadShortcutlessHost(view: View): Boolean {
+        val ctx = view.context
+        if (ctx.packageManager.hasSystemFeature(
+                android.content.pm.PackageManager.FEATURE_SENSOR_HINGE_ANGLE)
+        ) {
+            return false
+        }
+        val dm = ctx.resources.displayMetrics
+        return com.os4.musiccover.PadLayout.isTabletScreen(dm.widthPixels, dm.heightPixels, dm.density)
+    }
+
+    @JvmStatic fun onPadSideStep() {
+        val list = synchronized(controllers) { controllers.values.toList() }
+        for (h in list) {
+            h.controller.onPadSideStep()
+        }
+    }
+
     private fun releaseHeld(host: ViewGroup, h: Held) {
         h.listener?.let { runCatching { Gen.unattachState(host, it) } }
         h.shortcutDetach?.let { l ->
-            runCatching { Gen.unattachState(h.left, l) }
-            runCatching { Gen.unattachState(h.right, l) }
+            h.left?.let { runCatching { Gen.unattachState(it, l) } }
+            h.right?.let { runCatching { Gen.unattachState(it, l) } }
+            h.bottomAnchor?.let { runCatching { Gen.unattachState(it, l) } }
         }
         runCatching { h.controller.destroy() }
     }
@@ -1190,19 +1246,34 @@ object MiniPlayerRuntime {
         // MiuiShortcutController.getShortcutView can hand back a detached shortcut layout after
         // SystemUI rebuilds keyguard_shortcut_layout. Only accept views live inside host, falling
         // back to the attached tree under root and then host.
-        val (left, right) = resolveShortcuts(shortcutController)
+        val phonePair = resolveShortcuts(shortcutController)
             ?.takeIf { (l, r) -> l !== r && isLiveInHost(l, host) && isLiveInHost(r, host) }
             ?: findShortcuts(root, host)
             ?: (if (root !== host) findShortcuts(host, host) else null)
-            ?: return
-        if (left === right) return
-        if (old != null && old.left === left && old.right === right) {
+        val left: View?
+        val right: View?
+        val bottomAnchor: View?
+        if (phonePair != null) {
+            if (phonePair.first === phonePair.second) return
+            left = phonePair.first
+            right = phonePair.second
+            bottomAnchor = null
+        } else if (isPadShortcutlessHost(root)) {
+            left = null
+            right = null
+            bottomAnchor = root
+        } else {
+            return
+        }
+        if (old != null && old.left === left && old.right === right &&
+            old.bottomAnchor === bottomAnchor
+        ) {
             old.controller.refresh()
             return
         }
         if (old != null) releaseHeld(host, old)
         val controller = MiniPlayerController(host, left, right, prefs(root.context),
-            loader ?: root.context.classLoader)
+            loader ?: root.context.classLoader, bottomAnchor)
         val shortcutDetach = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) {
@@ -1225,11 +1296,12 @@ object MiniPlayerRuntime {
             }
         }
         synchronized(controllers) {
-            controllers[host] = Held(left, right, controller, listener, shortcutDetach)
+            controllers[host] = Held(left, right, controller, listener, shortcutDetach, bottomAnchor)
         }
         Gen.attachState(host, listener)
-        Gen.attachState(left, shortcutDetach)
-        Gen.attachState(right, shortcutDetach)
+        left?.let { Gen.attachState(it, shortcutDetach) }
+        right?.let { Gen.attachState(it, shortcutDetach) }
+        bottomAnchor?.let { Gen.attachState(it, shortcutDetach) }
     }
 
     private fun resolveShortcuts(controller: Any?): Pair<View, View>? = runCatching {
@@ -1927,7 +1999,7 @@ object MiniPlayerRuntime {
         synchronized(controllers) { controllers.values.toList() }.forEach { held ->
             sb.append(" || ").append(held.controller.describe())
             sb.append(" || torch:")
-            var v: View? = held.left
+            var v: View? = held.left ?: held.bottomAnchor
             while (v != null) {
                 val id = runCatching { v.resources.getResourceEntryName(v.id) }.getOrNull()
                     ?: v.javaClass.simpleName
@@ -2201,7 +2273,8 @@ object MiniPlayerRuntime {
      * container the way ElementSurfaceModel.updateBlurContainer makes one.
      */
     internal fun material(view: ImageView, classLoader: ClassLoader,
-                          notificationStyle: Boolean = false) {
+                          notificationStyle: Boolean = false,
+                          allowWithoutMiniPlayer: Boolean = false) {
         val ctx = view.context
         val missed = ArrayList<String>(0)
         countDressing(view)
@@ -2235,11 +2308,14 @@ object MiniPlayerRuntime {
                 }
                 if (notificationStyle) matchRowContainer(c)
             } }
-            val hlOn = hyperLightGlassEnabled()
+            val hlOn = hyperLightGlassEnabled(allowWithoutMiniPlayer)
             if (hlOn) {
-                HyperLightBridge.syncEnabled(ctx, true) {
+                HyperLightBridge.setOwnerEnabled(
+                    if (allowWithoutMiniPlayer) "corners" else "mini", ctx, true
+                ) {
                     bumpGeneration(BUMP_HYPERLIGHT)
                     refreshSoon()
+                    CornerShortcuts.onMaterialChanged()
                 }
             }
             val containerBgBlur = container?.let { c ->

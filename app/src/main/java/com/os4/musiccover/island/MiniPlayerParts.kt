@@ -28,8 +28,10 @@ internal interface RowViews {
     val context: Context
     val handler: Handler
     val host: ViewGroup
-    val left: View
-    val right: View
+    val left: View?
+    val right: View?
+    /** Non-null on shortcut-less Pad hosts (mKeyguardBottomAreaView). */
+    val bottomAnchor: View?
     val loader: ClassLoader
     val player: MiniPlayerView?
     val smallIsland: ShortcutDisc?

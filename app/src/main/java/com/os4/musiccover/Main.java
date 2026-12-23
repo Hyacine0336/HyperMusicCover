@@ -658,6 +658,7 @@ public class Main extends XposedModule {
                 main().post(ImmersiveHost::onLockScreenLeaving);
                 // At once rather than on the window's next pre-draw (coverCardVisible says why).
                 main().post(CoverCardLayer::hideNow);
+                main().post(CornerShortcuts::onSceneChanged);
                 CoverMorphLayer.cancel();
                 main().post(kickLyrics);
                 main().postDelayed(kickLyrics, 160L);
@@ -1736,6 +1737,7 @@ public class Main extends XposedModule {
                     ShadeLayer.forgetExpansion();
                 }
                 else CoverCardLayer.refresh();
+                CornerShortcuts.onSceneChanged();
                 // An immersive page's app stops drawing it while the phone is unlocked, and is
                 // asked again from the doze. Its own try: a failure there must not cost the rest.
                 try {
@@ -3263,6 +3265,11 @@ public class Main extends XposedModule {
      */
     public static float lyricHalfFloorOnScreen(int sw, int sh) {
         if (sw <= 0 || sh <= 0) return Float.NaN;
+        if (ClockCollapse.padSplit()) {
+            // In Pad split mode the lock screen island and notifications occupy the clock half,
+            // never the lyrics/square-cover half.
+            return Float.NaN;
+        }
         if (coverInIsland()) {
             float islandFloor = adaptiveFloorOnScreen();
             if (!Float.isNaN(islandFloor) && islandFloor > sh * 0.4f && islandFloor <= sh) {

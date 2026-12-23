@@ -18,7 +18,7 @@ internal object HyperLightBridge {
 
     @Volatile private var client: HyperLightSoftGlassClient? = null
     @Volatile private var enabled = false
-    private var changeCallback: (() -> Unit)? = null
+    private val ownerCallbacks = LinkedHashMap<String, () -> Unit>()
 
     /** Reusable 42-slot scratch arrays on the main thread (zero allocations per frame). */
     private val dressBuf = FloatArray(HyperLightSoftGlassClient.GLASS_PARAMS_SIZE)
@@ -39,9 +39,31 @@ internal object HyperLightBridge {
 
     /** Starts or stops the HyperLight SFG client according to the user's switch. */
     fun syncEnabled(context: Context, wantEnabled: Boolean, onChanged: () -> Unit) {
-        changeCallback = onChanged
-        enabled = wantEnabled
-        if (!wantEnabled) {
+        setOwnerEnabled("default", context, wantEnabled, onChanged)
+    }
+
+    /**
+     * Tracks per-owner HyperLight interest so multiple callers ([MiniPlayerRuntime] and
+     * [CornerShortcuts]) never overwrite each other's snapshot callback or prematurely stop the
+     * shared client.
+     */
+    fun setOwnerEnabled(
+        owner: String,
+        context: Context,
+        wantEnabled: Boolean,
+        onChanged: (() -> Unit)? = null,
+    ) {
+        val anyWanted: Boolean
+        synchronized(this) {
+            if (wantEnabled) {
+                ownerCallbacks[owner] = onChanged ?: {}
+            } else {
+                ownerCallbacks.remove(owner)
+            }
+            anyWanted = ownerCallbacks.isNotEmpty()
+        }
+        enabled = anyWanted
+        if (!anyWanted) {
             stopClient()
             return
         }
@@ -55,7 +77,10 @@ internal object HyperLightBridge {
             Xp.log("MCMini: HyperLight SFG snapshot rev=${snap.revision} avail=${snap.available} " +
                 "soft=${snap.softGlassEnabled} liquid=${snap.liquidGlassEnabled} " +
                 "unify=${snap.unifyEnabled} preset=${snap.currentPresetId}")
-            changeCallback?.invoke()
+            val copy = synchronized(this) { ownerCallbacks.values.toList() }
+            for (cb in copy) {
+                runCatching { cb() }
+            }
         }
         client = created
         created.start()
@@ -241,6 +266,8 @@ internal object HyperLightBridge {
         managed.clear()
         stopClient()
         enabled = false
-        changeCallback = null
+        synchronized(this) {
+            ownerCallbacks.clear()
+        }
     }
 }

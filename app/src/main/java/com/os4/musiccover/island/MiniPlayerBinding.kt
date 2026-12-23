@@ -79,7 +79,7 @@ internal class MiniPlayerBinding(
     internal fun describeInkCounts(): String =
         "inkChanges=$inkChanges buttonInk=${buttonInk?.let(Integer::toHexString)} " +
             "buttonChanges=$buttonInkChanges layerWrites=$buttonLayerWrites " +
-            "buttons=${views.left.javaClass.simpleName}/${views.right.javaClass.simpleName}"
+            "buttons=${views.left?.javaClass?.simpleName ?: "pad"}/${views.right?.javaClass?.simpleName ?: "pad"}"
 
     fun applyInk() {
         val color = ink()
@@ -102,7 +102,8 @@ internal class MiniPlayerBinding(
         if (want == buttonInk) return
         buttonInk = want
         buttonInkChanges++
-        for (side in 0..1) tintButton(shortcutDiscs.button(side), want)
+        for (side in 0..1) shortcutDiscs.button(side)?.let { tintButton(it, want) }
+        if (views.left == null && views.right == null) CornerShortcuts.setGlyphTint(want)
     }
 
     private fun tintButton(v: View, color: Int?) {

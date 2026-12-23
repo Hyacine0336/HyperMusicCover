@@ -9,6 +9,8 @@ import com.os4.musiccover.Xp;
 import com.os4.musiccover.card.MediaCard;
 import com.os4.musiccover.cover.CoverCardLayer;
 import com.os4.musiccover.cover.CoverPush;
+import com.os4.musiccover.island.CornerShortcuts;
+import com.os4.musiccover.island.MiniPlayerRuntime;
 import com.os4.musiccover.lyrics.LockLyrics;
 import com.os4.musiccover.wallpaper.KeepDim;
 import com.os4.musiccover.Gen;
@@ -389,11 +391,15 @@ public final class ClockCollapse {
                 }
                 invalidate();
                 LockLyrics.kickView();
+                CornerShortcuts.onPadSideStep();
+                MiniPlayerRuntime.onPadSideStep();
             }
         };
         Gen.frame(sPadSideFrame);
         invalidate();
         LockLyrics.kickView();
+        CornerShortcuts.onPadSideStep();
+        MiniPlayerRuntime.onPadSideStep();
     }
 
     private static void stopPadSideAnim() {
@@ -404,6 +410,8 @@ public final class ClockCollapse {
         sPadSidePos = Float.NaN;
         sPadSideVel = 0f;
         sPadSideLastNs = 0L;
+        CornerShortcuts.onPadSideStep();
+        MiniPlayerRuntime.onPadSideStep();
     }
 
     /** Whether Pad landscape split mode expands lyrics vertically beyond clock/notification bounds. */
@@ -3439,17 +3447,21 @@ public final class ClockCollapse {
             float anyMinL = Float.POSITIVE_INFINITY, anyMaxR = Float.NEGATIVE_INFINITY;
             for (int i = 0; i < stack.getChildCount(); i++) {
                 View child = stack.getChildAt(i);
-                if (child.getVisibility() != View.VISIBLE
-                        || child.getWidth() <= 0 || child.getHeight() <= 0) continue;
+                if (child.getWidth() <= 0 || child.getHeight() <= 0) continue;
                 String cls = child.getClass().getName();
-                if (!cls.contains("ExpandableNotificationRow") && !cls.contains("MediaHeader")) {
+                boolean isMedia = cls.contains("MediaHeader");
+                boolean isRow = cls.contains("ExpandableNotificationRow");
+                if (!isRow && !isMedia) continue;
+                // Keep INVISIBLE media headers in the fallback bounds so a card collapsed into
+                // the island stays pre-positioned on the clock half and never jumps mid-morph.
+                if (child.getVisibility() != View.VISIBLE && !(isMedia && child.getVisibility() == View.INVISIBLE)) {
                     continue;
                 }
                 float cl = stackLeft0 + child.getLeft();
                 float cr = cl + child.getWidth();
                 if (cl < anyMinL) anyMinL = cl;
                 if (cr > anyMaxR) anyMaxR = cr;
-                if (child.getAlpha() > 0.01f) {
+                if (child.getVisibility() == View.VISIBLE && child.getAlpha() > 0.01f) {
                     if (cl < minL) minL = cl;
                     if (cr > maxR) maxR = cr;
                 }

@@ -132,7 +132,8 @@ internal class AppearMotion(
      * as the row zooming - it would grow with the push. 0 puts both back.
      */
     private fun squeezeShortcuts(push: Float) {
-        fun one(layout: View, outward: Float) {
+        fun one(layout: View?, outward: Float) {
+            if (layout == null) return
             val icon = (layout as? ViewGroup)?.takeIf { it.childCount > 0 }?.getChildAt(0) ?: return
             if (push < 0.25f) {
                 if (icon.translationX != 0f || icon.scaleX != 1f) {

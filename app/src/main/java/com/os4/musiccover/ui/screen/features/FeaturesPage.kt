@@ -29,6 +29,7 @@ import com.os4.musiccover.R
 import com.os4.musiccover.app.SettingsStore
 import com.os4.musiccover.ui.component.SettingsNotices
 import com.os4.musiccover.ui.util.PageScaffold
+import com.os4.musiccover.ui.util.rememberIsTabletDevice
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -148,14 +149,20 @@ internal fun CoverPageView(
     // but they are a tab away from the switch, and a tab that empties itself reads as broken.
     // The card's rows and the colon stay: they are the OEM's card and clock in every mode.
     val coverOn = enabled && module.coverFeature
+    val isTablet = rememberIsTabletDevice()
     // The cover has one setting of its own, too few for a tab, and it is about the same picture
-    // the clock sits on - so the two share one. The lyrics get the third.
-    val groups = listOf(
-        stringResource(R.string.cover_clock_section),
-        stringResource(R.string.card_section),
-        stringResource(R.string.lyrics_section),
-        stringResource(R.string.pad_section),
-    )
+    // the clock sits on - so the two share one. The lyrics get the third. The Pad tab only shows
+    // on tablets (never on phones or hinge foldables).
+    val groups = buildList {
+        add(stringResource(R.string.cover_clock_section))
+        add(stringResource(R.string.card_section))
+        add(stringResource(R.string.lyrics_section))
+        if (isTablet) add(stringResource(R.string.pad_section))
+    }
+    LaunchedEffect(groups.size) {
+        if (group > groups.lastIndex) group = 0
+    }
+    val activeGroup = group.coerceIn(0, groups.lastIndex)
     val coverInIsland = remember(module.miniConfig) {
         JSONObject(module.miniConfig).optBoolean(MiniPlayerConfig.COVER_IN_ISLAND)
     }
@@ -187,7 +194,7 @@ internal fun CoverPageView(
         item(key = "tabs") {
             AppTabRow(
                 tabs = groups,
-                selectedTabIndex = group,
+                selectedTabIndex = activeGroup,
                 onTabSelected = { group = it },
                 modifier = Modifier.nextCard(),
             )
@@ -196,7 +203,7 @@ internal fun CoverPageView(
             AppCard(modifier = Modifier.nextCard()) {
                 Column {
                     SettingsNotices(alive = module.alive)
-                    when (group) {
+                    when (activeGroup) {
                         0 -> Column {
                             // miuix's own pattern (example SwitchSection): the master switch is the
                             // first row of its card, and what hangs off it folds away under it
@@ -230,14 +237,16 @@ internal fun CoverPageView(
                         }
                         1 -> CardGroup(enabled, module) { module = it }
                         2 -> LyricsGroup(coverOn, module, onOpenLyricStyle) { module = it }
-                        else -> PadGroup(coverOn, module) { module = it }
+                        3 -> if (isTablet) {
+                            PadGroup(coverOn, enabled, module) { module = it }
+                        }
                     }
                 }
             }
         }
         // How the lock screen asks for the lyrics: a gesture, not a setting, so it is said under
         // the card in the small grey type of a note rather than as a row in it (user, 2026-10-23).
-        if (group == 2 && module.lyrics) {
+        if (activeGroup == 2 && module.lyrics) {
             item(key = "lyrics-hint") {
                 MiuixText(
                     text = stringResource(R.string.lyrics_two_finger_tap),
@@ -559,7 +568,8 @@ private fun LyricsGroup(
 
 @Composable
 private fun PadGroup(
-    enabled: Boolean,
+    coverEnabled: Boolean,
+    moduleEnabled: Boolean,
     module: ModuleBridge.State,
     onChange: (ModuleBridge.State) -> Unit,
 ) {
@@ -572,7 +582,7 @@ private fun PadGroup(
                 stringResource(R.string.lyrics_pad_side_right),
             ),
             selectedIndex = module.padLyricSide.coerceIn(0, 1),
-            enabled = enabled,
+            enabled = coverEnabled,
             onSelectedIndexChange = {
                 onChange(module.copy(padLyricSide = it))
                 ModuleBridge.setPadLyricSide(context, it)
@@ -588,7 +598,7 @@ private fun PadGroup(
                 stringResource(R.string.pad_auto),
             ),
             selectedIndex = module.padLyricAlign.coerceIn(0, 4),
-            enabled = enabled,
+            enabled = coverEnabled,
             onSelectedIndexChange = {
                 onChange(module.copy(padLyricAlign = it))
                 ModuleBridge.setPadLyricAlign(context, it)
@@ -603,7 +613,7 @@ private fun PadGroup(
                 stringResource(R.string.pad_auto),
             ),
             selectedIndex = module.padCoverPos.coerceIn(0, 3),
-            enabled = enabled,
+            enabled = coverEnabled,
             onSelectedIndexChange = {
                 onChange(module.copy(padCoverPos = it))
                 ModuleBridge.setPadCoverPos(context, it)
@@ -613,7 +623,7 @@ private fun PadGroup(
             title = stringResource(R.string.lyrics_pad_expand),
             summary = stringResource(R.string.lyrics_pad_expand_summary),
             checked = module.padLyricExpand,
-            enabled = enabled,
+            enabled = coverEnabled,
             onCheckedChange = {
                 onChange(module.copy(padLyricExpand = it))
                 ModuleBridge.setPadLyricExpand(context, it)
@@ -623,7 +633,7 @@ private fun PadGroup(
             title = stringResource(R.string.pad_three_finger_swipe),
             summary = stringResource(R.string.pad_three_finger_swipe_summary),
             checked = module.padThreeFingerSwipe,
-            enabled = enabled,
+            enabled = coverEnabled,
             onCheckedChange = {
                 onChange(module.copy(padThreeFingerSwipe = it))
                 ModuleBridge.setPadThreeFingerSwipe(context, it)
@@ -637,7 +647,7 @@ private fun PadGroup(
                 stringResource(R.string.corner_torch),
             ),
             selectedIndex = module.cornerLeft.coerceIn(0, 2),
-            enabled = enabled,
+            enabled = moduleEnabled,
             onSelectedIndexChange = {
                 onChange(module.copy(cornerLeft = it))
                 ModuleBridge.setCornerLeft(context, it)
@@ -651,7 +661,7 @@ private fun PadGroup(
                 stringResource(R.string.corner_torch),
             ),
             selectedIndex = module.cornerRight.coerceIn(0, 2),
-            enabled = enabled,
+            enabled = moduleEnabled,
             onSelectedIndexChange = {
                 onChange(module.copy(cornerRight = it))
                 ModuleBridge.setCornerRight(context, it)

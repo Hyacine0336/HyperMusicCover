@@ -1,12 +1,18 @@
 package com.os4.musiccover.island
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.os.UserHandle
+import android.provider.MediaStore
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -18,6 +24,7 @@ import com.os4.musiccover.Settings
 import com.os4.musiccover.Xp
 import com.os4.musiccover.clock.ClockCollapse
 import com.os4.musiccover.corner.CornerLayout
+import com.os4.musiccover.lyrics.LockLyrics
 import com.os4.musiccover.shade.ShadeLayer
 import java.lang.ref.WeakReference
 
@@ -42,16 +49,20 @@ internal object CornerShortcuts {
     /** StatusBarState.KEYGUARD: the lock screen, with no shade over it. */
     private const val BAR_KEYGUARD = 1
 
-    /** How often the placement is looked at again; the split moves without announcing it. */
+    /** SystemUI CAMERA_LAUNCH_SOURCE_AFFORDANCE for OEM lock-screen camera launchers. */
+    private const val CAMERA_LAUNCH_SOURCE_AFFORDANCE = 1
+
+    /** Fallback poll cadence while actively on a screen-on tablet lock screen. */
     private const val POLL_MS = 250L
 
     private var loader: ClassLoader? = null
     private var bottom: WeakReference<View>? = null
+    private var hostRef: WeakReference<ViewGroup>? = null
 
     /** The bottom area's injector, for the camera launch it already has. */
     private var owner: WeakReference<Any>? = null
 
-    /** The notification panel's controller, the only live reading of the shade there is. */
+    /** The notification panel's controller, for bar state and OEM lock-screen camera launch. */
     private var panelRef: WeakReference<Any>? = null
     private var overlay: FrameLayout? = null
     private var left: Disc? = null
@@ -59,14 +70,39 @@ internal object CornerShortcuts {
     private var polling = false
     private var glyphsLogged = false
     private var lastFire = "none"
+    private var hostLayoutListener: View.OnLayoutChangeListener? = null
 
     private var placedLeft = Int.MIN_VALUE
     private var placedRight = Int.MIN_VALUE
     private var placedSplit = -1
+    private var placedSidePos = Float.NaN
     private var placedX0 = Int.MIN_VALUE
     private var placedX1 = Int.MIN_VALUE
+    private var placedTop = Int.MIN_VALUE
+    private var placedW = Int.MIN_VALUE
+    private var placedH = Int.MIN_VALUE
+    private var placedInset = Int.MIN_VALUE
+    private var placedVisible = -1
     private var syncedWanted = -1
     private var lastNote = "not placed yet"
+
+    /** Current host-space rects (index 0 left, 1 right) when visible on lock screen. */
+    private val activeRects = arrayOfNulls<CornerLayout.Rect>(2)
+    private val baseRects = arrayOfNulls<CornerLayout.Rect>(2)
+    private var lastBottomInset = 0
+    private var lastSplit = false
+    private var lastSidePos = 0f
+
+    private var torchManager: CameraManager? = null
+    private var torchCameraId: String? = null
+    private var torchCallback: CameraManager.TorchCallback? = null
+    @Volatile private var torchOn = false
+    @Volatile private var torchSeen = false
+
+    private val hlCallback: () -> Unit = {
+        placedVisible = -1
+        Gen.post { rebuild() }
+    }
 
     @JvmStatic
     fun install(cl: ClassLoader) {
@@ -112,93 +148,246 @@ internal object CornerShortcuts {
         Settings.CORNER_RIGHT.then { rebuild() }
     }
 
+    @JvmStatic
+    fun onSceneChanged() {
+        if (!Gen.live()) return
+        if (bottom?.get() == null) return
+        Gen.post {
+            try {
+                rebuild()
+            } catch (t: Throwable) {
+                Xp.w(TAG + "scene refresh failed: " + t)
+            }
+        }
+    }
+
+    @JvmStatic
+    fun onMaterialChanged() {
+        if (!Gen.live()) return
+        Gen.post {
+            left?.takeIf { it.visibility == View.VISIBLE }?.dress(loader)
+            right?.takeIf { it.visibility == View.VISIBLE }?.dress(loader)
+        }
+    }
+
+    /**
+     * Slides active corner discs in lockstep with [ClockCollapse.padSidePos] during a three-finger
+     * side swap without touching LayoutParams or re-running glass dressing per frame.
+     */
+    @JvmStatic
+    fun onPadSideStep() {
+        val o = overlay ?: return
+        if (o.visibility != View.VISIBLE || !lastSplit) return
+        val host = hostRef?.get() ?: return
+        val dm = host.context.resources.displayMetrics
+        val hostW = if (host.width > 0) host.width else dm.widthPixels
+        val hostH = if (host.height > 0) host.height else dm.heightPixels
+        val sidePos = ClockCollapse.padSidePos()
+        val rects = CornerLayout.place(hostW, hostH, dm.density, true, sidePos, lastBottomInset)
+        if (rects.size < 2) return
+        val lBase = baseRects[0]
+        val rBase = baseRects[1]
+        if (lBase != null && left != null && left!!.visibility == View.VISIBLE) {
+            left!!.translationX = (rects[0].left - lBase.left).toFloat()
+            activeRects[0] = rects[0]
+        }
+        if (rBase != null && right != null && right!!.visibility == View.VISIBLE) {
+            right!!.translationX = (rects[1].left - rBase.left).toFloat()
+            activeRects[1] = rects[1]
+        }
+        if (!ClockCollapse.padSideAnimating()) {
+            placedSidePos = Float.NaN
+            rebuild()
+        }
+    }
+
+    /** Active visible disc rects mapped into [targetHost] coordinates (index 0 left, 1 right). */
+    fun activeDiscRectsIn(targetHost: ViewGroup): Array<CornerLayout.Rect?> {
+        val out = arrayOfNulls<CornerLayout.Rect>(2)
+        val o = overlay ?: return out
+        if (o.visibility != View.VISIBLE) return out
+        val hostLoc = IntArray(2)
+        val discLoc = IntArray(2)
+        targetHost.getLocationOnScreen(hostLoc)
+        for (i in 0..1) {
+            val d = if (i == 0) left else right
+            if (d == null || d.visibility != View.VISIBLE || d.width <= 0 || d.height <= 0) continue
+            d.getLocationOnScreen(discLoc)
+            val l = discLoc[0] - hostLoc[0]
+            val t = discLoc[1] - hostLoc[1]
+            out[i] = CornerLayout.Rect(l, t, l + d.width, t + d.height)
+        }
+        return out
+    }
+
+    /** Returns 0 (left) or 1 (right) if screen coordinates fall on an active visible corner disc. */
+    fun hitDisc(rawX: Float, rawY: Float): Int? {
+        val o = overlay ?: return null
+        if (o.visibility != View.VISIBLE) return null
+        val loc = IntArray(2)
+        for (i in 0..1) {
+            val d = if (i == 0) left else right
+            if (d == null || d.visibility != View.VISIBLE || d.width <= 0 || d.height <= 0) continue
+            d.getLocationOnScreen(loc)
+            if (rawX >= loc[0] && rawX <= loc[0] + d.width &&
+                rawY >= loc[1] && rawY <= loc[1] + d.height) {
+                return i
+            }
+        }
+        return null
+    }
+
+    /** Applies [MiniSqueeze] deformation to an active corner disc without altering LayoutParams. */
+    fun applySqueeze(side: Int, shiftX: Float, scaleX: Float, scaleY: Float) {
+        val d = (if (side == 0) left else right) ?: return
+        if (d.visibility != View.VISIBLE) return
+        val base = baseRects[side]
+        val live = activeRects[side]
+        val sideDx = if (base != null && live != null) (live.left - base.left).toFloat() else 0f
+        d.translationX = sideDx + shiftX
+        d.scaleX = scaleX
+        d.scaleY = scaleY
+    }
+
+    fun clearSqueeze(side: Int) {
+        val d = (if (side == 0) left else right) ?: return
+        val base = baseRects[side]
+        val live = activeRects[side]
+        d.translationX = if (base != null && live != null) (live.left - base.left).toFloat() else 0f
+        d.scaleX = 1f
+        d.scaleY = 1f
+    }
+
+    fun setGlyphTint(color: Int?) {
+        left?.setGlyphTint(color)
+        right?.setGlyphTint(color)
+    }
+
     private fun rebuild() {
         val base = bottom?.get() ?: return
         if (!base.isAttachedToWindow) return
-        val root = base.rootView as? ViewGroup ?: return
-        val ctx = root.context
+        val host = findKeyguardHost(base) ?: return
+        bindHostLayout(host)
+        val ctx = host.context
         val dm = ctx.resources.displayMetrics
+        val hostW = if (host.width > 0) host.width else dm.widthPixels
+        val hostH = if (host.height > 0) host.height else dm.heightPixels
 
-        // A pad's own two discs, and in landscape only. A phone already has its own shortcut discs
-        // and would wear two pairs; nothing here is laid out for anything but the split either.
-        if (!padScreen(dm)) {
-            clear(root)
+        // Tablet-only (portrait and landscape), excluding phones and hinge foldables.
+        if (!isTabletDevice(ctx, hostW, hostH, dm.density)) {
+            clear(host)
             return
         }
-        if (!PadLayout.isPadLandscape(dm.widthPixels, dm.heightPixels, dm.density)) {
-            // Portrait, or a foldable that is not a pad in landscape: nothing to wear, but keep
-            // looking, so a rotation back to landscape brings them again.
-            clear(root)
-            poll()
+
+        val wantLeft = Settings.CORNER_LEFT.get()
+        val wantRight = Settings.CORNER_RIGHT.get()
+        if (wantLeft == Disc.NONE && wantRight == Disc.NONE) {
+            clear(host)
             return
         }
 
         syncHyperLight(ctx)
 
-        val wantLeft = Settings.CORNER_LEFT.get()
-        val wantRight = Settings.CORNER_RIGHT.get()
-        if (wantLeft == Disc.NONE && wantRight == Disc.NONE) {
-            drop(root)
+        val visible = canShowOnLockScreen()
+        if (!visible) {
+            activeRects[0] = null
+            activeRects[1] = null
+            overlay?.visibility = View.GONE
+            placedVisible = 0
+            // Do not keep polling when the screen is off or unlocked.
+            if (Main.screenOn() && Main.keyguardShowing()) {
+                poll()
+            }
             return
         }
 
-        // Two behaviours, as the lock screen and the surfaces over it ask for different things:
-        // on the plain lock screen the buttons follow the split; under the control centre or the
-        // notification centre they stay at the screen's own corners. The glyph is worn either way.
-        val plain = !overlaid()
-        val split = plain && ClockCollapse.padSplit()
-        val rects = CornerLayout.place(
-            dm.widthPixels, dm.heightPixels, dm.density, split, !ClockCollapse.padLyricsOnRight())
+        val isLandscape = PadLayout.isPadLandscape(hostW, hostH, dm.density)
+        val split = isLandscape && ClockCollapse.padSplit()
+        val sidePos = if (split) ClockCollapse.padSidePos() else 0f
+        val bottomInset = ClockCollapse.safeBottomInset(host).toInt()
+        val rects = CornerLayout.place(hostW, hostH, dm.density, split, sidePos, bottomInset)
         if (rects.size < 2) return
 
-        if (wantLeft == placedLeft && wantRight == placedRight && (if (split) 1 else 0) == placedSplit
-            && rects[0].left == placedX0 && rects[1].left == placedX1) {
+        val splitInt = if (split) 1 else 0
+        if (wantLeft == placedLeft && wantRight == placedRight &&
+            splitInt == placedSplit &&
+            (placedSidePos == sidePos || (placedSidePos.isNaN() && !ClockCollapse.padSideAnimating())) &&
+            rects[0].left == placedX0 && rects[1].left == placedX1 &&
+            rects[0].top == placedTop &&
+            hostW == placedW && hostH == placedH &&
+            bottomInset == placedInset &&
+            placedVisible == 1
+        ) {
             poll()
             return
         }
+
         placedLeft = wantLeft
         placedRight = wantRight
-        placedSplit = if (split) 1 else 0
+        placedSplit = splitInt
+        placedSidePos = sidePos
         placedX0 = rects[0].left
         placedX1 = rects[1].left
-        Xp.log(TAG + "placed: screen=${dm.widthPixels}x${dm.heightPixels} plain=$plain" +
-            " split=$split shade=${ShadeLayer.expansion()} stack=${stackState()}" +
-            " cc=${Main.controlCenterUp()}" +
-            " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
-            " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
-            " left=${rects[0].left}..${rects[0].right} right=${rects[1].left}..${rects[1].right}")
-        lastNote = "screen=${dm.widthPixels}x${dm.heightPixels} plain=$plain split=$split" +
-            " shade=${ShadeLayer.expansion()} stack=${stackState()} cc=${Main.controlCenterUp()}" +
-            " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
+        placedTop = rects[0].top
+        placedW = hostW
+        placedH = hostH
+        placedInset = bottomInset
+        placedVisible = 1
+        lastBottomInset = bottomInset
+        lastSplit = split
+        lastSidePos = sidePos
+        baseRects[0] = if (wantLeft != Disc.NONE) rects[0] else null
+        baseRects[1] = if (wantRight != Disc.NONE) rects[1] else null
+        activeRects[0] = baseRects[0]
+        activeRects[1] = baseRects[1]
+
+        lastNote = "screen=${hostW}x${hostH} land=$isLandscape split=$split inset=$bottomInset" +
+            " bar=${panelBar() ?: "none"} sbState=${MiniPlayerScene.statusBarState}" +
+            " shade=${ShadeLayer.expansion()} cc=${Main.controlCenterUp()}" +
+            " occluded=${MiniPlayerScene.keyguardOccluded}" +
             " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
             " left=${rects[0].left}..${rects[0].right} right=${rects[1].left}..${rects[1].right}" +
-            " glyphs=${Settings.CORNER_LEFT.get()}/${Settings.CORNER_RIGHT.get()}"
+            " top=${rects[0].top} glyphs=$wantLeft/$wantRight"
 
-        val host = overlay(root)
+        val hostOverlay = overlay(host)
+        hostOverlay.visibility = View.VISIBLE
         if (!glyphsLogged) {
             glyphsLogged = true
-            Xp.log(TAG + "glyphs: pad link vector paths, drawn over the glass")
+            Xp.log(TAG + "glyphs: phone-traced paths, drawn over the glass")
         }
-        place(host, disc(host, 0), rects[0], wantLeft, ctx)
-        place(host, disc(host, 1), rects[1], wantRight, ctx)
+        place(hostOverlay, disc(hostOverlay, 0), rects[0], wantLeft, ctx)
+        place(hostOverlay, disc(hostOverlay, 1), rects[1], wantRight, ctx)
         poll()
     }
 
     /**
-     * True while the control centre or the notification centre is over the lock screen.
-     *
-     * The notification panel's own bar state is the reading: it is a live field, so it says what
-     * is in front now. The expansion ShadeLayer keeps is not - the OEM force-closes the panel on
-     * some paths without writing the last value back, and a lock screen with no panel over it then
-     * read 1.0 for the rest of the process (measured 2026-12-18, `op corners` on a plain lock
-     * screen). The stack's LIST is still read, because it is what made the centre answer while
-     * nothing played; it does not answer while music does.
+     * Strict lock-screen-only gate: true only while the screen is interactive on the plain tablet
+     * keyguard, with no shade, control center, bouncer, AOD, editor, or showWhenLocked app over it.
      */
-    private fun overlaid(): Boolean {
-        if (Main.controlCenterUp()) return true
-        if (stackState() == "LIST") return true
-        val bar = panelBar()
-        return if (bar != null) bar != BAR_KEYGUARD else ShadeLayer.expansion() > 0.01f
+    private fun canShowOnLockScreen(): Boolean {
+        if (!Main.screenOn()) return false
+        if (MiniPlayerScene.aodActive) return false
+        if (!Main.keyguardShowing()) return false
+        if (!Main.onKeyguardNow()) return false
+        if (LockLyrics.lockScreenGone()) return false
+        if (MiniPlayerScene.keyguardGoingAway) return false
+        if (MiniPlayerScene.keyguardOccluded) return false
+        if (Main.bouncerShown()) return false
+        if (MiniPlayerScene.controlCenterIsActive) return false
+        if (Main.miniPlayerControlCenterUp() || Main.controlCenterUp()) return false
+        if (MiniPlayerScene.blocksMiniPlayer) return false
+        val sb = MiniPlayerScene.statusBarState
+        if (sb >= 0) {
+            if (sb != BAR_KEYGUARD) return false
+        } else {
+            val bar = panelBar()
+            if (bar != null) {
+                if (bar != BAR_KEYGUARD) return false
+            } else if (ShadeLayer.expansion() > 0.01f) {
+                return false
+            }
+        }
+        return true
     }
 
     /** The panel controller's StatusBarState, or null when there is no controller to ask. */
@@ -209,17 +398,44 @@ internal object CornerShortcuts {
         null
     }
 
-    /** Whether this is a pad at all, whichever way it is held. */
-    private fun padScreen(dm: android.util.DisplayMetrics): Boolean {
-        if (dm.widthPixels <= 0 || dm.heightPixels <= 0 || dm.density <= 0f) return false
-        return minOf(dm.widthPixels, dm.heightPixels) / dm.density >= PadLayout.MIN_TABLET_SW_DP
+    /** Tablet check (portrait or landscape), excluding phones and hinge foldables. */
+    private fun isTabletDevice(ctx: Context, w: Int, h: Int, density: Float): Boolean {
+        if (ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_SENSOR_HINGE_ANGLE)) {
+            return false
+        }
+        return PadLayout.isTabletScreen(w, h, density)
     }
 
-    /** The notification stack's own state, or what it could not be read as. */
-    private fun stackState(): String = try {
-        NumState.state() ?: "unread"
-    } catch (t: Throwable) {
-        "threw"
+    /** Finds `keyguard_root_view` above [base] so the discs sit below shade, CC, and bouncer. */
+    private fun findKeyguardHost(base: View): ViewGroup? {
+        var v: View? = base
+        val res = base.resources
+        while (v != null) {
+            val id = v.id
+            if (id != View.NO_ID && v is ViewGroup) {
+                val name = runCatching { res.getResourceEntryName(id) }.getOrNull()
+                if (name == "keyguard_root_view") return v
+            }
+            v = v.parent as? View
+        }
+        return base.rootView as? ViewGroup
+    }
+
+    private fun bindHostLayout(host: ViewGroup) {
+        val prev = hostRef?.get()
+        if (prev === host && hostLayoutListener != null) return
+        val oldL = hostLayoutListener
+        if (prev != null && oldL != null) {
+            Gen.unlayoutChange(prev, oldL)
+        }
+        hostRef = WeakReference(host)
+        val listener = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
+                Gen.post { rebuild() }
+            }
+        }
+        hostLayoutListener = listener
+        Gen.layoutChange(host, listener)
     }
 
     private fun poll() {
@@ -231,7 +447,11 @@ internal object CornerShortcuts {
     private fun tick() {
         Gen.postDelayed({
             val base = bottom?.get()
-            if (base == null || !base.isAttachedToWindow || !Gen.live()) {
+            val wantAny = Settings.CORNER_LEFT.get() != Disc.NONE ||
+                Settings.CORNER_RIGHT.get() != Disc.NONE
+            if (base == null || !base.isAttachedToWindow || !Gen.live() || !wantAny ||
+                !Main.screenOn() || !Main.keyguardShowing()
+            ) {
                 polling = false
                 return@postDelayed
             }
@@ -245,18 +465,14 @@ internal object CornerShortcuts {
     }
 
     /**
-     * Starts or stops HyperLight's SFG client to match the switch. The islands ask for this
-     * themselves and a Pad has none, so nothing had ever started it and applyIsland answered
-     * false for want of a client.
+     * Registers corner shortcut interest in HyperLight's shared SFG client without overwriting
+     * [MiniPlayerRuntime]'s callback.
      */
     private fun syncHyperLight(ctx: Context) {
         val want = hyperLightWanted(ctx)
         if (want == syncedWanted) return
         syncedWanted = want
-        HyperLightBridge.syncEnabled(ctx, want == 1) {
-            placedLeft = Int.MIN_VALUE
-            rebuild()
-        }
+        HyperLightBridge.setOwnerEnabled("corners", ctx, want == 1, hlCallback)
     }
 
     private fun hyperLightWanted(ctx: Context): Int = try {
@@ -282,6 +498,9 @@ internal object CornerShortcuts {
             return
         }
         disc.visibility = View.VISIBLE
+        disc.translationX = 0f
+        disc.scaleX = 1f
+        disc.scaleY = 1f
         val lp = FrameLayout.LayoutParams(rect.width(), rect.height())
         lp.leftMargin = rect.left
         lp.topMargin = rect.top
@@ -291,13 +510,12 @@ internal object CornerShortcuts {
     }
 
     private fun fire(ctx: Context, action: Int) {
+        if (!canShowOnLockScreen()) return
         try {
             if (action == Disc.CAMERA) {
-                val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                launch(i, ctx)
+                launchCamera(ctx)
             } else if (action == Disc.TORCH) {
-                Disc.toggleTorch(ctx)
+                toggleTorch(ctx)
             }
         } catch (t: Throwable) {
             Xp.w(TAG + "action $action failed: " + t)
@@ -305,60 +523,153 @@ internal object CornerShortcuts {
     }
 
     /**
-     * Opens the camera the way the lock screen's own shortcut does.
+     * Opens the camera the way the lock screen's own shortcut does, without dismissing keyguard.
      *
-     * A phone's lock screen camera comes up over the keyguard and leaves the device locked; the
-     * OEM's own launch is what does that, so it is the one to call. Nothing here takes the keyguard
-     * down: an unlock behind a lock screen shortcut would be a way past the PIN.
+     * First tries SystemUI's own lock-screen camera launchers (NotificationPanelViewController,
+     * its mCameraGestureHelper, KeyguardBottomAreaInjector, mKeyguardBottomAreaView). When none
+     * match or one throws, falls back to INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE (when locked and
+     * secure) or INTENT_ACTION_STILL_IMAGE_CAMERA via Context.startActivityAsUser(CURRENT).
      */
-    private fun launch(intent: Intent, ctx: Context) {
-        val m = oemCameraMethod()
-        if (m != null) {
-            try {
-                m.isAccessible = true
-                m.invoke(owner?.get())
-                lastFire = "bottom area ${m.name}"
-                return
-            } catch (t: Throwable) {
-                Xp.w(TAG + "the bottom area's ${m.name} failed: " + t)
-            }
+    private fun launchCamera(ctx: Context) {
+        val panel = panelRef?.get()
+        if (panel != null) {
+            if (tryInvokeCamera(panel, "panel")) return
+            val helper = runCatching { Xp.getObjectField(panel, "mCameraGestureHelper") }.getOrNull()
+            if (helper != null && tryInvokeCamera(helper, "cameraHelper")) return
         }
-        ctx.startActivity(intent)
-        lastFire = if (m == null) "started" else "started, ${m.name} failed"
+        val inj = owner?.get()
+        if (inj != null && tryInvokeCamera(inj, "bottomAreaInjector")) return
+        val bv = bottom?.get()
+        if (bv != null && tryInvokeCamera(bv, "bottomAreaView")) return
+
+        val km = ctx.getSystemService(KeyguardManager::class.java)
+        val secure = km != null && km.isKeyguardLocked && km.isKeyguardSecure
+        val action = if (secure) {
+            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE
+        } else {
+            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+        }
+        val intent = Intent(action).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            if (secure) addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+        }
+        startAsUser(ctx, intent)
+        lastFire = if (secure) "secure intent" else "camera intent"
     }
 
-    /**
-     * The bottom area's own camera launch: a no-argument method whose name says it starts one.
-     *
-     * Only a name that can mean nothing but starting the camera is taken - a view updater or a
-     * getter is left alone - and the probe lists every camera method there is, so a name this
-     * does not take is visible rather than silently missing.
-     */
-    private fun oemCameraMethod(): java.lang.reflect.Method? {
-        val self = owner?.get() ?: return null
-        var c: Class<*>? = self.javaClass
+    private fun tryInvokeCamera(target: Any, label: String): Boolean {
+        var c: Class<*>? = target.javaClass
         while (c != null) {
             for (m in c.declaredMethods) {
-                if (m.parameterCount != 0 || m.returnType != Void.TYPE) continue
                 val n = m.name.lowercase()
                 if (!n.contains("camera")) continue
                 if (!n.contains("launch") && !n.contains("start") && !n.contains("open")) continue
-                return m
+                if (m.returnType != Void.TYPE && m.returnType != java.lang.Boolean.TYPE) continue
+                val p = m.parameterTypes
+                val args: Array<Any?> = when {
+                    p.isEmpty() -> emptyArray()
+                    p.size == 1 && p[0] == Int::class.javaPrimitiveType ->
+                        arrayOf(CAMERA_LAUNCH_SOURCE_AFFORDANCE)
+                    p.size == 1 && p[0] == String::class.java ->
+                        arrayOf("lockscreen_affordance")
+                    p.size == 2 && p[0] == Boolean::class.javaPrimitiveType &&
+                        p[1] == Int::class.javaPrimitiveType ->
+                        arrayOf(false, CAMERA_LAUNCH_SOURCE_AFFORDANCE)
+                    else -> continue
+                }
+                try {
+                    m.isAccessible = true
+                    m.invoke(target, *args)
+                    lastFire = "$label.${m.name}/${p.size}"
+                    return true
+                } catch (t: Throwable) {
+                    Xp.w(TAG + "$label.${m.name}/${p.size} failed: " + t)
+                }
             }
             c = c.superclass
         }
-        return null
+        return false
     }
 
-    /** Every camera method the bottom area and its view have, for `op corners`. */
+    private fun startAsUser(ctx: Context, intent: Intent) {
+        try {
+            val m = Context::class.java.getMethod(
+                "startActivityAsUser", Intent::class.java, UserHandle::class.java
+            )
+            val current = UserHandle::class.java.getField("CURRENT").get(null) as UserHandle
+            m.invoke(ctx, intent, current)
+        } catch (t: Throwable) {
+            Xp.w(TAG + "startActivityAsUser failed, falling back: " + t)
+            ctx.startActivity(intent)
+        }
+    }
+
+    private fun toggleTorch(ctx: Context) {
+        val cm = ctx.getSystemService(CameraManager::class.java) ?: return
+        ensureTorchCallback(cm)
+        val id = torchCameraId ?: findTorchCameraId(cm).also { torchCameraId = it }
+        if (id == null) {
+            Xp.w(TAG + "no camera with a flash on this device")
+            return
+        }
+        if (!torchSeen) {
+            Gen.postDelayed({
+                runCatching {
+                    val next = !torchOn
+                    cm.setTorchMode(id, next)
+                    lastFire = "torch=$next"
+                }.onFailure { Xp.w(TAG + "torch toggle failed: " + it) }
+            }, 50L)
+            return
+        }
+        val next = !torchOn
+        cm.setTorchMode(id, next)
+        lastFire = "torch=$next"
+    }
+
+    private fun ensureTorchCallback(cm: CameraManager) {
+        if (torchCallback != null) return
+        val cb = object : CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                if (torchCameraId == null || cameraId == torchCameraId) {
+                    torchCameraId = cameraId
+                    torchOn = enabled
+                    torchSeen = true
+                }
+            }
+
+            override fun onTorchModeUnavailable(cameraId: String) {
+                if (cameraId == torchCameraId) torchOn = false
+            }
+        }
+        torchManager = cm
+        torchCallback = cb
+        cm.registerTorchCallback(cb, Main.main())
+    }
+
+    private fun findTorchCameraId(cm: CameraManager): String? {
+        var fallback: String? = null
+        for (c in cm.cameraIdList) {
+            val ch = cm.getCameraCharacteristics(c)
+            val flash = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            if (!flash) continue
+            if (ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) {
+                return c
+            }
+            if (fallback == null) fallback = c
+        }
+        return fallback
+    }
+
+    /** Every camera method the panel and bottom area have, for `op corners`. */
     private fun cameraMethods(): String {
         val names = LinkedHashSet<String>()
-        for (target in listOfNotNull(owner?.get(), bottom?.get())) {
+        for (target in listOfNotNull(panelRef?.get(), owner?.get(), bottom?.get())) {
             var c: Class<*>? = target.javaClass
             while (c != null) {
                 for (m in c.declaredMethods) {
                     if (m.name.lowercase().contains("camera")) {
-                        names.add(m.name + "/" + m.parameterCount)
+                        names.add("${c.simpleName}.${m.name}/${m.parameterCount}")
                     }
                 }
                 c = c.superclass
@@ -377,6 +688,7 @@ internal object CornerShortcuts {
         made.isFocusable = false
         host.addView(made, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        Gen.ownView(host, made)
         overlay = made
         return made
     }
@@ -386,6 +698,10 @@ internal object CornerShortcuts {
         overlay = null
         left = null
         right = null
+        activeRects[0] = null
+        activeRects[1] = null
+        baseRects[0] = null
+        baseRects[1] = null
         if (o != null && o.parent === host) host.removeView(o)
     }
 
@@ -395,35 +711,55 @@ internal object CornerShortcuts {
         placedLeft = Int.MIN_VALUE
         placedRight = Int.MIN_VALUE
         placedSplit = -1
+        placedSidePos = Float.NaN
         placedX0 = Int.MIN_VALUE
         placedX1 = Int.MIN_VALUE
+        placedTop = Int.MIN_VALUE
+        placedW = Int.MIN_VALUE
+        placedH = Int.MIN_VALUE
+        placedInset = Int.MIN_VALUE
+        placedVisible = -1
     }
 
     /**
      * What the corners are doing now, and what the last placement decided, for `op corners`.
-     *
-     * Both halves, because an unchanged placement is not placed again: the note alone says
-     * nothing about a state the buttons are sitting in unchanged, which is exactly what a centre
-     * pulled down over a lock screen that was already split looks like.
      */
     @JvmStatic
     fun describe(): String {
-        val dm = bottom?.get()?.rootView?.context?.resources?.displayMetrics
-        val over = overlaid()
-        return "live: screen=${dm?.widthPixels}x${dm?.heightPixels}" +
-            " pad=${dm != null && padScreen(dm)}" +
-            " plain=${!over} split=${!over && ClockCollapse.padSplit()}" +
-            " bar=${panelBar() ?: "none"} shade=${ShadeLayer.expansion()}" +
-            " cc=${Main.controlCenterUp()} stack=${stackState()}" +
-            " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
-            " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
+        val host = hostRef?.get() ?: bottom?.get()?.rootView as? ViewGroup
+        val dm = host?.context?.resources?.displayMetrics
+        val w = if (host != null && host.width > 0) host.width else dm?.widthPixels ?: 0
+        val h = if (host != null && host.height > 0) host.height else dm?.heightPixels ?: 0
+        val visible = canShowOnLockScreen()
+        return "live: screen=${w}x${h}" +
+            " tablet=${host != null && dm != null && isTabletDevice(host.context, w, h, dm.density)}" +
+            " visible=$visible split=${visible && dm != null && PadLayout.isPadLandscape(w, h, dm.density) && ClockCollapse.padSplit()}" +
+            " bar=${panelBar() ?: "none"} sbState=${MiniPlayerScene.statusBarState}" +
+            " shade=${ShadeLayer.expansion()} occluded=${MiniPlayerScene.keyguardOccluded}" +
+            " cc=${Main.controlCenterUp()} bouncer=${Main.bouncerShown()}" +
+            " torch=$torchOn(seen=$torchSeen)" +
             " glyphs=${Settings.CORNER_LEFT.get()}/${Settings.CORNER_RIGHT.get()}" +
             " fire=$lastFire camera=[${cameraMethods()}] || placed: $lastNote"
     }
 
     /** The hot reload's teardown: nothing of ours is left in the tree it inherited. */
     @JvmStatic
-    fun retire() {        val o = overlay
+    fun retire() {
+        val o = overlay
+        val host = hostRef?.get()
+        val hl = hostLayoutListener
+        if (host != null && hl != null) {
+            Gen.unlayoutChange(host, hl)
+        }
+        torchCallback?.let { cb ->
+            runCatching { torchManager?.unregisterTorchCallback(cb) }
+        }
+        torchCallback = null
+        torchManager = null
+        torchCameraId = null
+        torchSeen = false
+        hostLayoutListener = null
+        hostRef = null
         overlay = null
         left = null
         right = null
@@ -432,12 +768,27 @@ internal object CornerShortcuts {
         panelRef = null
         syncedWanted = -1
         polling = false
+        placedLeft = Int.MIN_VALUE
+        placedRight = Int.MIN_VALUE
+        placedSplit = -1
+        placedSidePos = Float.NaN
+        placedX0 = Int.MIN_VALUE
+        placedX1 = Int.MIN_VALUE
+        placedTop = Int.MIN_VALUE
+        placedW = Int.MIN_VALUE
+        placedH = Int.MIN_VALUE
+        placedInset = Int.MIN_VALUE
+        placedVisible = -1
+        activeRects[0] = null
+        activeRects[1] = null
+        baseRects[0] = null
+        baseRects[1] = null
         val parent = o?.parent as? ViewGroup
         if (parent != null) parent.removeView(o)
     }
 
     /**
-     * One corner shortcut: a round glass disc with its glyph under the glass.
+     * One corner shortcut: a round glass disc with its glyph over the glass.
      *
      * The element is what the module's own material path dresses, and the outline is fixed on it
      * because NotificationUtil.applyElementViewBlend starts with setRoundRect and would otherwise
@@ -590,10 +941,14 @@ internal object CornerShortcuts {
         fun dress(cl: ClassLoader?) {
             if (cl == null) return
             try {
-                MiniPlayerRuntime.material(element, cl, false)
+                MiniPlayerRuntime.material(element, cl, false, allowWithoutMiniPlayer = true)
             } catch (t: Throwable) {
                 Xp.w(TAG + "material unavailable: " + t)
             }
+        }
+
+        fun setGlyphTint(color: Int?) {
+            glyph.setTint(color)
         }
 
         /**
@@ -610,42 +965,64 @@ internal object CornerShortcuts {
                 color = Color.WHITE
                 alpha = GLYPH_ALPHA
             }
+            private val cachedPath = Path()
+            private var pathDirty = true
             private var action = NONE
 
             fun setAction(a: Int) {
+                if (action == a) return
                 action = a
+                pathDirty = true
                 invalidate()
             }
 
-            override fun onDraw(canvas: Canvas) {
-                if (action == NONE) return
-                val w = width.toFloat()
-                val h = height.toFloat()
-                if (w <= 0 || h <= 0) return
+            fun setTint(color: Int?) {
+                val target = color ?: Color.WHITE
+                if (paint.color == target && paint.alpha == GLYPH_ALPHA) return
+                paint.color = target
+                paint.alpha = GLYPH_ALPHA
+                invalidate()
+            }
+
+            override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                super.onSizeChanged(w, h, oldw, oldh)
+                pathDirty = true
+            }
+
+            private fun rebuildPath(w: Float, h: Float) {
+                cachedPath.reset()
+                if (action == NONE || w <= 0f || h <= 0f) return
                 val camera = action == CAMERA
                 val box = if (camera) CAMERA_BOX else TORCH_BOX
                 val ops = if (camera) CAMERA_OPS else TORCH_OPS
                 val ratio = if (camera) CAMERA_RATIO else TORCH_RATIO
                 val bw = box[2] - box[0]
                 val bh = box[3] - box[1]
-                // The glyph's own box, centred in the disc, its longest side at the phone's share.
                 val side = minOf(w, h) * ratio
                 val k = side / maxOf(bw, bh)
                 val ox = (w - bw * k) / 2f - box[0] * k
                 val oy = (h - bh * k) / 2f - box[1] * k
-                val path = Path()
-                path.fillType = Path.FillType.EVEN_ODD
+                cachedPath.fillType = Path.FillType.EVEN_ODD
                 for ((op, a) in ops) {
                     when (op) {
-                        "moveTo" -> path.moveTo(a[0] * k + ox, a[1] * k + oy)
-                        "lineTo" -> path.lineTo(a[0] * k + ox, a[1] * k + oy)
-                        "cubicTo" -> path.cubicTo(
+                        "moveTo" -> cachedPath.moveTo(a[0] * k + ox, a[1] * k + oy)
+                        "lineTo" -> cachedPath.lineTo(a[0] * k + ox, a[1] * k + oy)
+                        "cubicTo" -> cachedPath.cubicTo(
                             a[0] * k + ox, a[1] * k + oy, a[2] * k + ox, a[3] * k + oy,
                             a[4] * k + ox, a[5] * k + oy)
-                        "close" -> path.close()
+                        "close" -> cachedPath.close()
                     }
                 }
-                canvas.drawPath(path, paint)
+                pathDirty = false
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                if (action == NONE) return
+                val w = width.toFloat()
+                val h = height.toFloat()
+                if (w <= 0f || h <= 0f) return
+                if (pathDirty) rebuildPath(w, h)
+                canvas.drawPath(cachedPath, paint)
             }
         }
     }

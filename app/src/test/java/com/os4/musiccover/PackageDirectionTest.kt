@@ -34,7 +34,7 @@ class PackageDirectionTest {
 
     /** Root classes both sides use by design. Each imports nothing of the module. */
     private val contracts = setOf("R", "BuildConfig", "SettingSpec", "HotReloadPolicy", "LogLevel",
-        "ProbeGuard", "LauncherIcon")
+        "ProbeGuard", "LauncherIcon", "PadLayout")
 
     private val importLine =
         Regex("""^\s*import\s+(?:static\s+)?com\.os4\.musiccover\.([A-Za-z0-9_.]+)""")

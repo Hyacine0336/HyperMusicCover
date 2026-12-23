@@ -66,15 +66,24 @@ public final class PadLayout {
     /** Optical vertical centre share for the right-half big clock (slightly above geometric mid). */
     static final float CLOCK_VERTICAL_BIAS = 0.46f;
 
-    /** Whether the current display dimensions represent a tablet in landscape orientation. */
-    public static boolean isPadLandscape(int screenW, int screenH, float density) {
+    /**
+     * Whether the display dimensions belong to a tablet regardless of orientation: short side at
+     * least {@link #MIN_TABLET_SW_DP} and aspect ratio at least {@link #MIN_LANDSCAPE_ASPECT},
+     * excluding nearly-square unfolded foldables.
+     */
+    public static boolean isTabletScreen(int screenW, int screenH, float density) {
         if (screenW <= 0 || screenH <= 0 || !Float.isFinite(density) || density <= 0f) {
             return false;
         }
-        if (screenW <= screenH) return false;
-        if ((float) screenW / (float) screenH < MIN_LANDSCAPE_ASPECT) return false;
-        float shortSideDp = Math.min(screenW, screenH) / density;
-        return shortSideDp >= MIN_TABLET_SW_DP;
+        int shortSide = Math.min(screenW, screenH);
+        int longSide = Math.max(screenW, screenH);
+        if ((float) longSide / (float) shortSide < MIN_LANDSCAPE_ASPECT) return false;
+        return shortSide / density >= MIN_TABLET_SW_DP;
+    }
+
+    /** Whether the current display dimensions represent a tablet in landscape orientation. */
+    public static boolean isPadLandscape(int screenW, int screenH, float density) {
+        return screenW > screenH && isTabletScreen(screenW, screenH, density);
     }
 
     /** Horizontal centre of the right half, in pixels. */

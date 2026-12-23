@@ -19,6 +19,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 
 import com.os4.musiccover.immersive.ImmersiveHost;
+import com.os4.musiccover.island.CornerShortcuts;
 import com.os4.musiccover.island.DateStatus;
 import com.os4.musiccover.island.LockIslands;
 import com.os4.musiccover.island.MiniPlayerRuntime;
@@ -231,6 +232,7 @@ public final class SystemUiRetire {
      * with, then the date line's segments and the indications it withheld from the OEM.
      */
     private static void retireIslands() {
+        CornerShortcuts.retire();
         MiniPlayerRuntime.retire();
         LockIslands.retire();
         DateStatus.retire();

@@ -10,7 +10,9 @@ import com.os4.musiccover.clock.ClockRoom
 import com.os4.musiccover.clock.ClockRoomPolicy
 import com.os4.musiccover.cover.CoverMorphMotion
 import com.os4.musiccover.Main
+import com.os4.musiccover.PadLayout
 import com.os4.musiccover.Settings
+import com.os4.musiccover.corner.CornerLayout
 import com.os4.musiccover.lyrics.TrackIdentity
 import com.os4.musiccover.Gen
 import com.os4.musiccover.Xp
@@ -55,11 +57,21 @@ import org.json.JSONObject
  */
 internal class MiniPlayerController(
     override val host: ViewGroup,
-    override val left: View,
-    override val right: View,
+    override val left: View?,
+    override val right: View?,
     private val prefs: SharedPreferences,
     override val loader: ClassLoader,
+    override val bottomAnchor: View? = null,
 ) : RowViews, RowState, RowEdits, RowHost, Motions {
+    private val padMode: Boolean get() = left == null && right == null
+    private var lastPadSplit = false
+    private var lastPadSidePos = Float.NaN
+    private val hostLayoutListener = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+        if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
+            lastRowTopHostY = Float.NaN
+            schedulePosition()
+        }
+    }
     override val context = host.context
     override val handler = Gen.handler()
     internal val sessions = context.getSystemService(MediaSessionManager::class.java)
@@ -121,7 +133,18 @@ internal class MiniPlayerController(
 
     private val preDraw = ViewTreeObserver.OnPreDrawListener { android.os.Trace.beginSection("MC islandsPreDraw"); try {
         if (destroyed) return@OnPreDrawListener true
-        if (!inHost(left) || !inHost(right)) {
+        if (padMode) {
+            if (bottomAnchor != null && !inHost(bottomAnchor)) {
+                MiniPlayerRuntime.onShortcutsDetached(host)
+            }
+            val nowSplit = ClockCollapse.padSplit()
+            val nowSide = if (nowSplit) ClockCollapse.padSidePos() else 0f
+            if (nowSplit != lastPadSplit || nowSide != lastPadSidePos) {
+                lastPadSplit = nowSplit
+                lastPadSidePos = nowSide
+                lastRowTopHostY = Float.NaN
+            }
+        } else if ((left != null && !inHost(left)) || (right != null && !inHost(right))) {
             MiniPlayerRuntime.onShortcutsDetached(host)
         }
         stackHost.holdKept()
@@ -217,16 +240,18 @@ internal class MiniPlayerController(
         // Both switched on is not both drawn: with one of them not shown for a frame the pill
         // fell through to the keyguard's zoom alone and stayed down while the swipe up carried
         // the buttons off (#36). It rides on whichever one is drawn then, as with one switched off.
-        val lUp = followable(left)
-        val rUp = followable(right)
-        val single = if (lUp != rUp) (if (lUp) left else right) else null
-        if (!rowHeldOff && lUp && rUp) {
+        val lBtn = left
+        val rBtn = right
+        val lUp = lBtn != null && followable(lBtn)
+        val rUp = rBtn != null && followable(rBtn)
+        val single = if (lUp != rUp) (if (lUp) lBtn else rBtn) else null
+        if (!rowHeldOff && lUp && rUp && lBtn != null && rBtn != null) {
             followBranch = "pair"
             fade *= rowFade
             // Where each button is drawn now and where it rests, both in the host's pixels.
-            if (!drawnCentre(left, drawnL) || !drawnCentre(right, drawnR)) return
-            restCentre(left, restL)
-            restCentre(right, restR)
+            if (!drawnCentre(lBtn, drawnL) || !drawnCentre(rBtn, drawnR)) return
+            restCentre(lBtn, restL)
+            restCentre(rBtn, restR)
             val restSpan = restR[0] - restL[0]
             if (kotlin.math.abs(restSpan) < 1f) return
             var scale = (drawnR[0] - drawnL[0]) / restSpan
@@ -242,7 +267,7 @@ internal class MiniPlayerController(
             matrix.postScale(scale, scale)
             matrix.postTranslate((restL[0] + restR[0]) / 2f + mx, (restL[1] + restR[1]) / 2f + my)
         } else if (!rowHeldOff && single != null) {
-            followBranch = if (single === left) "left" else "right"
+            followBranch = if (single === lBtn) "left" else "right"
             fade *= rowFade
             // Moved as its centre is, and zoomed about it as it is.
             if (!drawnCentre(single, drawnL)) return
@@ -1039,7 +1064,8 @@ internal class MiniPlayerController(
         // spring. Counted busy, it jumped to its new width the moment a flight set out.
         // A media card's morph lands on the row as it is laid out, so the row is put there at once.
         val pillMorphing = morph != null && flightState.flight == null || groupMotion.group != null
-        val busy = swapMotion.swap != null || pillMorphing || view == null || view.visibility != View.VISIBLE
+        val sideSwapping = padMode && ClockCollapse.padSideAnimating()
+        val busy = swapMotion.swap != null || pillMorphing || sideSwapping || view == null || view.visibility != View.VISIBLE
         if (!rowKnown || busy) {
             // Nothing drawn to move from, or another motion owns the frame: straight there.
             rowLeft.value = left; rowLeft.target = left; rowLeft.velocity = 0f
@@ -1429,7 +1455,9 @@ internal class MiniPlayerController(
             if (smallIsland?.visibility == View.VISIBLE && !smallGrowing) restoreSmallIslandShape()
             return
         }
-        val p = (kotlin.math.abs(dx) / (host.width / 2f).coerceAtLeast(1f) * SWIPE_SHARE)
+        val refHalf = if (padMode) (min(host.width, host.height) / 2f).coerceAtLeast(1f)
+            else (host.width / 2f).coerceAtLeast(1f)
+        val p = (kotlin.math.abs(dx) / refHalf * SWIPE_SHARE)
             .coerceAtMost(SWIPE_SHARE * 1.5f)
         val towardSmall = dx > 0f
         view.pivotX = view.width / 2f
@@ -1743,8 +1771,11 @@ internal class MiniPlayerController(
         host.clipToPadding = false
         Gen.prefListener(prefs, prefListener)
         Gen.preDraw(host, preDraw)
-        Gen.layoutChange(left, leftLayoutListener)
-        Gen.layoutChange(right, rightLayoutListener)
+        left?.let { Gen.layoutChange(it, leftLayoutListener) }
+        right?.let { Gen.layoutChange(it, rightLayoutListener) }
+        if (padMode) {
+            Gen.layoutChange(host, hostLayoutListener)
+        }
         runCatching { sessions?.let { Gen.activeSessionsListener(it, sessionSource.sessionListener, handler) } }
         LockIslands.addListener(islandListener)
         // Posted: run here, it came before the properties declared below this block were
@@ -1756,8 +1787,11 @@ internal class MiniPlayerController(
         destroyed = true
         Gen.unprefListener(prefs, prefListener)
         runCatching { Gen.unpreDraw(host, preDraw) }
-        runCatching { Gen.unlayoutChange(left, leftLayoutListener) }
-        runCatching { Gen.unlayoutChange(right, rightLayoutListener) }
+        left?.let { runCatching { Gen.unlayoutChange(it, leftLayoutListener) } }
+        right?.let { runCatching { Gen.unlayoutChange(it, rightLayoutListener) } }
+        if (padMode) {
+            runCatching { Gen.unlayoutChange(host, hostLayoutListener) }
+        }
         runCatching { sessions?.let { Gen.unactiveSessionsListener(it, sessionSource.sessionListener) } }
         runCatching { controller?.let { Gen.unsessionCallback(it, sessionSource.mediaListener) } }
         sessionSource.followLive(null)
@@ -2197,8 +2231,20 @@ internal class MiniPlayerController(
         val d = density()
         val xy = IntArray(2).also(view::getLocationOnScreen)
         // Across to the torch and camera, which keep their own touches.
-        val lx = buttonEdge(left, inner = true) ?: (xy[0] - 8f * d)
-        val rx = buttonEdge(right, inner = false) ?: (xy[0] + view.width + 8f * d)
+        val lx: Float
+        val rx: Float
+        val onCornerDisc: Boolean
+        if (padMode) {
+            val hostLoc = IntArray(2).also(host::getLocationOnScreen)
+            val rects = CornerShortcuts.activeDiscRectsIn(host)
+            lx = rects[0]?.let { (hostLoc[0] + it.right).toFloat() } ?: (xy[0] - 8f * d)
+            rx = rects[1]?.let { (hostLoc[0] + it.left).toFloat() } ?: (xy[0] + view.width + 8f * d)
+            onCornerDisc = CornerShortcuts.hitDisc(x, y) != null
+        } else {
+            lx = left?.let { buttonEdge(it, inner = true) } ?: (xy[0] - 8f * d)
+            rx = right?.let { buttonEdge(it, inner = false) } ?: (xy[0] + view.width + 8f * d)
+            onCornerDisc = (left != null && onButton(left, x, y)) || (right != null && onButton(right, x, y))
+        }
         // From just above the pill down to the foot of the screen - a thumb starts a swipe low.
         // A row lifted off the sensor has left that room, though: unlifted it ends at the foot,
         // where the pill itself is, but lifted the region down there took swipes the row was no
@@ -2216,7 +2262,7 @@ internal class MiniPlayerController(
         // tap there was the camera's - and opened it (filmed 2026-09-25). Taken here, the whole
         // gesture is the row's and the button never hears of it.
         val onSmall = smallIslandAt(x, y)
-        if (!onSmall && (!inside || onButton(left, x, y) || onButton(right, x, y))) return null
+        if (!onSmall && (!inside || onCornerDisc)) return null
         val refused = when {
             view.visibility != View.VISIBLE -> "hidden"
             !view.isAttachedToWindow -> "detached"
@@ -2250,7 +2296,7 @@ internal class MiniPlayerController(
 
     /** Where in [parent] the child holding the buttons is: the discs go right before it. */
     override fun layerSlot(parent: ViewGroup): Int {
-        var v: View = left
+        var v: View = left ?: bottomAnchor ?: return parent.childCount
         while (true) {
             val up = v.parent as? View ?: return parent.childCount
             if (up === parent) {
@@ -2856,22 +2902,33 @@ internal class MiniPlayerController(
      * layout (position), asked for another row than the one showing: an island landing in the
      * pill is laid out for the row it lands in (fitToPill).
      */
+    internal fun onPadSideStep() {
+        if (!padMode || destroyed) return
+        if (player?.visibility == View.VISIBLE) {
+            position()
+            followShortcuts()
+        }
+    }
+
     fun pillRest(small: Boolean): PillRest? {
         if (host.width <= 0 || host.height <= 0) return null
+        val config = this.config
+        val requestedWidth = dp(config.getDouble(MiniPlayerConfig.WIDTH).toFloat())
+        val height = dp(MiniPlayerConfig.visibleHeightDp(config.toString()))
+        val beside = small && !stackedStyle()
+        if (padMode) {
+            return padPillRest(requestedWidth, height, beside, config.optBoolean(MiniPlayerConfig.ADAPTIVE_WIDTH))
+        }
         // Where the buttons are laid out, not where they are drawn: whatever moves them on top
         // of their layout (the swipe, the doze) reaches the pill through followShortcuts.
         // Taking their drawn place here as well moved the pill twice as far as they went.
         // Only the ones switched on: one switched off takes no disc, and gives no room up.
         // Both had to be laid out before - one switched off since SystemUI started never was,
         // and the row went to the middle of the screen (#13).
-        val l = if (placesRow(left)) restCentre(left) else null
-        val r = if (placesRow(right)) restCentre(right) else null
+        val l = left?.takeIf { placesRow(it) }?.let { restCentre(it) }
+        val r = right?.takeIf { placesRow(it) }?.let { restCentre(it) }
         val centerX = if (l != null && r != null) (l[0] + r[0]) / 2f else host.width / 2f
-        val config = this.config
-        val requestedWidth = dp(config.getDouble(MiniPlayerConfig.WIDTH).toFloat())
-        val height = dp(MiniPlayerConfig.visibleHeightDp(config.toString()))
         val centerY = clearOfFingerprint(rowCentreY(l, r, height), height, l, r)
-        val beside = small && !stackedStyle()
         if ((l == null || r == null) && config.optBoolean(MiniPlayerConfig.ADAPTIVE_WIDTH)) {
             widenedRest(l, r, beside, height, centerY)?.let { return it }
         }
@@ -2890,6 +2947,48 @@ internal class MiniPlayerController(
             MiniPlayerGeometry.clearOfDiscsPx(
                 MiniPlayerGeometry.widthPx(host.width, host.width, centerX, dp(12f)),
                 centerX, l?.get(0), r?.get(0), height.toFloat(), gap.toFloat(), 0),
+            height, gap, dp(MiniPlayerGeometry.MIN_PILL_DP))
+        return PillRest(pillWidth, height, centerX, centerY)
+    }
+
+    /**
+     * Pad lock screen island geometry:
+     * - Split landscape (playing music): centred inside the clock/notifications half and gliding
+     *   in lockstep with [ClockCollapse.padSidePos].
+     * - Portrait or non-split landscape (no music): centred at the bottom of the display.
+     * Always aligned to [CornerLayout.rowCenterY] and cleared of active corner shortcuts, without
+     * stretching full-width across the tablet.
+     */
+    private fun padPillRest(requestedWidth: Int, height: Int, beside: Boolean, adaptiveWidth: Boolean): PillRest {
+        val d = density()
+        val padLand = PadLayout.isPadLandscape(host.width, host.height, d)
+        val split = padLand && ClockCollapse.padSplit()
+        val sidePos = if (split) ClockCollapse.padSidePos() else 0f
+        val bottomInset = ClockCollapse.safeBottomInset(host).toInt()
+        val centerX = if (split) host.width * (0.75f - 0.5f * sidePos) else host.width / 2f
+        val centerY = CornerLayout.rowCenterY(host.height, d, bottomInset).toFloat()
+            .coerceAtMost(host.height - dp(12f) - height / 2f)
+            .coerceAtLeast(height / 2f)
+        val wantLeft = Settings.CORNER_LEFT.get() != 0
+        val wantRight = Settings.CORNER_RIGHT.get() != 0
+        val rects = CornerLayout.place(host.width, host.height, d, split, sidePos, bottomInset)
+        val leftCx = if (wantLeft && rects.size >= 2) rects[0].centerX() else null
+        val rightCx = if (wantRight && rects.size >= 2) rects[1].centerX() else null
+        val discPx = maxOf(height.toFloat(), dp(CornerLayout.BUTTON_DP).toFloat())
+        val gap = dp(MiniPlayerGeometry.DISC_GAP_DP)
+        val cap = if (adaptiveWidth) {
+            min(dp(400f), (host.width * if (split) 0.45f else 0.55f).toInt())
+        } else {
+            min(requestedWidth, (host.width * if (split) 0.45f else 0.64f).toInt())
+        }
+        val baseWidth = MiniPlayerGeometry.widthPx(cap, host.width, centerX, dp(12f))
+        val width = MiniPlayerGeometry.clearOfDiscsPx(
+            baseWidth, centerX, leftCx, rightCx, discPx, gap.toFloat(), dp(MiniPlayerGeometry.MIN_PILL_DP))
+        val pillWidth = if (!beside) width else MiniPlayerGeometry.pillBesideIslandPx(
+            width,
+            MiniPlayerGeometry.clearOfDiscsPx(
+                MiniPlayerGeometry.widthPx(host.width, host.width, centerX, dp(12f)),
+                centerX, leftCx, rightCx, discPx, gap.toFloat(), 0),
             height, gap, dp(MiniPlayerGeometry.MIN_PILL_DP))
         return PillRest(pillWidth, height, centerX, centerY)
     }
@@ -2929,8 +3028,8 @@ internal class MiniPlayerController(
             l != null && r != null -> (l[1] + r[1]) / 2f
             l != null -> l[1]
             r != null -> r[1]
-            inHost(left) && left.height > 0 -> restCentre(left)[1]
-            inHost(right) && right.height > 0 -> restCentre(right)[1]
+            left != null && inHost(left) && left.height > 0 -> restCentre(left)[1]
+            right != null && inHost(right) && right.height > 0 -> restCentre(right)[1]
             else -> null
         }
         if (y != null) {
@@ -3007,8 +3106,8 @@ internal class MiniPlayerController(
     fun stackFloor(): Float? {
         if (host.width <= 0 || host.height <= 0) return null
         if (!config.optBoolean(MiniPlayerConfig.FOD_LIFT, true)) return null
-        val l = if (placesRow(left)) restCentre(left) else null
-        val r = if (placesRow(right)) restCentre(right) else null
+        val l = left?.takeIf { placesRow(it) }?.let { restCentre(it) }
+        val r = right?.takeIf { placesRow(it) }?.let { restCentre(it) }
         val height = dp(MiniPlayerConfig.visibleHeightDp(config.toString()))
         val natural = rowCentreY(l, r, height)
         val lifted = clearOfFingerprint(natural, height, l, r)
@@ -3052,7 +3151,7 @@ internal class MiniPlayerController(
                             centerY: Float): PillRest? {
         val gap = dp(MiniPlayerGeometry.DISC_GAP_DP)
         // The discs' outer margin, from a button still laid out, switched off or not.
-        val margin = listOf(left, right).firstOrNull { it.width > 0 && it.height > 0 }
+        val margin = listOfNotNull(left, right).firstOrNull { it.width > 0 && it.height > 0 }
             ?.let { restCentre(it)[0] }
             ?.let { cx -> (min(cx, host.width - cx) - height / 2f).coerceAtLeast(dp(12f).toFloat()) }
             ?: dp(12f).toFloat()

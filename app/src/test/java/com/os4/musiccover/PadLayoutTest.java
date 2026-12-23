@@ -37,6 +37,29 @@ public class PadLayoutTest {
     }
 
     @Test
+    public void isTabletScreenWorksInBothOrientationsAndRejectsPhonesAndFoldables() {
+        // Tablet portrait & landscape.
+        assertTrue(PadLayout.isTabletScreen(2136, 3200, 2.5f));
+        assertTrue(PadLayout.isTabletScreen(3200, 2136, 2.5f));
+        assertTrue(PadLayout.isTabletScreen(1600, 2560, 2.5f));
+        assertTrue(PadLayout.isTabletScreen(2560, 1600, 2.5f));
+
+        // Phones in both orientations.
+        assertFalse(PadLayout.isTabletScreen(1200, 2656, 3.0f));
+        assertFalse(PadLayout.isTabletScreen(2656, 1200, 3.0f));
+
+        // Nearly-square unfolded foldable.
+        assertFalse(PadLayout.isTabletScreen(2480, 2224, 3.0f));
+        assertFalse(PadLayout.isTabletScreen(2224, 2480, 3.0f));
+
+        // Invalid values.
+        assertFalse(PadLayout.isTabletScreen(0, 1600, 2.5f));
+        assertFalse(PadLayout.isTabletScreen(2560, -1, 2.5f));
+        assertFalse(PadLayout.isTabletScreen(2560, 1600, 0f));
+        assertFalse(PadLayout.isTabletScreen(2560, 1600, Float.NaN));
+    }
+
+    @Test
     public void leftColumnStaysInsideLeftHalfWithMargins() {
         float[] col = new float[2];
         assertTrue(PadLayout.leftColumn(3200, 30f, 2.5f, 62.5f, col));

@@ -20,11 +20,14 @@ public final class CornerLayout {
     /** The gap between a button and the corner it sits in, in dp. */
     public static final float MARGIN_DP = 24f;
 
+    /** Clearance above a bottom navigation bar or cutout inset, in dp. */
+    static final float INSET_CLEARANCE_DP = 12f;
+
     /** A button's place: left, top, right and bottom, in pixels. */
     public static final class Rect {
         public final int left, top, right, bottom;
 
-        Rect(int left, int top, int right, int bottom) {
+        public Rect(int left, int top, int right, int bottom) {
             this.left = left;
             this.top = top;
             this.right = right;
@@ -38,6 +41,30 @@ public final class CornerLayout {
         public int height() {
             return bottom - top;
         }
+
+        public float centerX() {
+            return (left + right) * 0.5f;
+        }
+
+        public float centerY() {
+            return (top + bottom) * 0.5f;
+        }
+    }
+
+    private static int bottomMarginPx(float density, int bottomInset) {
+        int margin = Math.round(MARGIN_DP * density);
+        return Math.max(margin, Math.max(0, bottomInset) + Math.round(INSET_CLEARANCE_DP * density));
+    }
+
+    /**
+     * Vertical centre of the corner shortcut band (and the Pad lock screen island), in pixels.
+     */
+    public static int rowCenterY(int screenH, float density, int bottomInset) {
+        if (screenH <= 0 || !Float.isFinite(density) || density <= 0f) {
+            return 0;
+        }
+        int size = Math.round(BUTTON_DP * density);
+        return screenH - bottomMarginPx(density, bottomInset) - size / 2;
     }
 
     /**
@@ -51,6 +78,25 @@ public final class CornerLayout {
      */
     public static Rect[] place(int screenW, int screenH, float density,
                                boolean split, boolean clockOnRight) {
+        return place(screenW, screenH, density, split, clockOnRight ? 0f : 1f, 0);
+    }
+
+    /**
+     * The two buttons with bottom safe-area inset handling, left one first.
+     */
+    public static Rect[] place(int screenW, int screenH, float density,
+                               boolean split, boolean clockOnRight, int bottomInset) {
+        return place(screenW, screenH, density, split, clockOnRight ? 0f : 1f, bottomInset);
+    }
+
+    /**
+     * The two buttons with continuous side-swap position and bottom safe-area inset handling.
+     *
+     * @param sidePos {@code 0f} when the clock/notifications occupy the right half, {@code 1f}
+     *                when they occupy the left half.
+     */
+    public static Rect[] place(int screenW, int screenH, float density,
+                               boolean split, float sidePos, int bottomInset) {
         if (screenW <= 0 || screenH <= 0 || !Float.isFinite(density) || density <= 0f) {
             return new Rect[0];
         }
@@ -60,10 +106,11 @@ public final class CornerLayout {
         int rightEdge = screenW;
         if (split) {
             int halfW = screenW / 2;
-            leftEdge = clockOnRight ? halfW : 0;
-            rightEdge = clockOnRight ? screenW : halfW;
+            float p = Float.isFinite(sidePos) ? Math.max(0f, Math.min(1f, sidePos)) : 0f;
+            leftEdge = Math.round(halfW * (1f - p));
+            rightEdge = leftEdge + halfW;
         }
-        int bottom = screenH - margin;
+        int bottom = screenH - bottomMarginPx(density, bottomInset);
         int top = bottom - size;
         return new Rect[]{
                 new Rect(leftEdge + margin, top, leftEdge + margin + size, bottom),

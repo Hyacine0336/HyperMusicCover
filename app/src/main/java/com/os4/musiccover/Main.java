@@ -452,7 +452,7 @@ public class Main extends XposedModule {
      * frames in SystemUI.
      */
     private static Handler sWork;
-    private static Handler sMain;
+    private static volatile Handler sMain;
 
     /** The screen the wallpaper is composed for. Read off the keyguard, not assumed. */
     public static volatile int sScreenW = 1200, sScreenH = 2608;
@@ -2576,8 +2576,12 @@ public class Main extends XposedModule {
     public static Handler main() {
         // Gen's: nothing posted here is delivered once this generation has retired (a lookup
         // thread still finishing then would otherwise run us against the next one's host).
-        if (sMain == null) sMain = Gen.liveHandler();
-        return sMain;
+        Handler h = sMain;
+        if (h == null) {
+            h = Gen.liveHandler();
+            sMain = h;
+        }
+        return h;
     }
 
     /**

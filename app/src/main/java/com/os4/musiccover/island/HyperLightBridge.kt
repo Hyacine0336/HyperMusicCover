@@ -67,23 +67,33 @@ internal object HyperLightBridge {
             stopClient()
             return
         }
-        if (client != null) return
-        val created = HyperLightSoftGlassClient(
-            context.applicationContext,
-            BuildConfig.APPLICATION_ID,
-            "HyperMusicCover",
-            BuildConfig.VERSION_NAME,
-        ) { snap ->
-            Xp.log("MCMini: HyperLight SFG snapshot rev=${snap.revision} avail=${snap.available} " +
-                "soft=${snap.softGlassEnabled} liquid=${snap.liquidGlassEnabled} " +
-                "unify=${snap.unifyEnabled} preset=${snap.currentPresetId}")
-            val copy = synchronized(this) { ownerCallbacks.values.toList() }
-            for (cb in copy) {
-                runCatching { cb() }
+        val appCtx = context.applicationContext ?: context
+        synchronized(this) {
+            if (client != null) return
+            val created = runCatching {
+                HyperLightSoftGlassClient(
+                    appCtx,
+                    BuildConfig.APPLICATION_ID,
+                    "HyperMusicCover",
+                    BuildConfig.VERSION_NAME,
+                ) { snap ->
+                    Xp.log("MCMini: HyperLight SFG snapshot rev=${snap.revision} avail=${snap.available} " +
+                        "soft=${snap.softGlassEnabled} liquid=${snap.liquidGlassEnabled} " +
+                        "unify=${snap.unifyEnabled} preset=${snap.currentPresetId}")
+                    val copy = synchronized(this) { ownerCallbacks.values.toList() }
+                    for (cb in copy) {
+                        runCatching { cb() }
+                    }
+                }
+            }.onFailure {
+                Xp.w("MCMini: HyperLight init failed: $it")
+            }.getOrNull() ?: return
+            client = created
+            runCatching { created.start() }.onFailure {
+                Xp.w("MCMini: HyperLight start failed: $it")
+                client = null
             }
         }
-        client = created
-        created.start()
     }
 
     private fun stopClient() {

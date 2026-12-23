@@ -55,7 +55,8 @@ internal object MiniPlayerScene {
         fun hook(id: String, className: String, methodName: String, before: (List<Any?>) -> Unit) {
             runCatching {
                 Xp.hookAll(id, Xp.findClass(className, cl), methodName) { chain ->
-                    before(chain.args)
+                    runCatching { before(chain.args) }
+                        .onFailure { Xp.w("MCMini: scene hook $methodName failed: $it") }
                     chain.proceed()
                 }
             }.onFailure { Xp.w("MCMini: scene hook $methodName unavailable: $it") }
@@ -89,10 +90,14 @@ internal object MiniPlayerScene {
                 cl,
             )
             Xp.hookAll("sysui.mini.scene.expand", listener, "onExpandStateChanged") { chain ->
-                val state = chain.args.firstOrNull()?.toString()
-                if (state != null && state != "COLLAPSED") setControlCenterActive(true)
+                val state = runCatching { chain.args.firstOrNull()?.toString() }.getOrNull()
+                if (state != null && state != "COLLAPSED") {
+                    runCatching { setControlCenterActive(true) }
+                }
                 val result = chain.proceed()
-                if (state == "COLLAPSED") setControlCenterActive(false)
+                if (state == "COLLAPSED") {
+                    runCatching { setControlCenterActive(false) }
+                }
                 result
             }
         }.onFailure { Xp.w("MCMini: control centre scene hook unavailable: $it") }

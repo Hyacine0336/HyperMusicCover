@@ -56,7 +56,7 @@ internal object CornerShortcuts {
     private const val POLL_MS = 250L
 
     private var loader: ClassLoader? = null
-    private var bottom: WeakReference<View>? = null
+    @Volatile private var bottom: WeakReference<View>? = null
     private var hostRef: WeakReference<ViewGroup>? = null
 
     /** The bottom area's injector, for the camera launch it already has. */
@@ -101,7 +101,7 @@ internal object CornerShortcuts {
 
     private val hlCallback: () -> Unit = {
         placedVisible = -1
-        Gen.post { rebuild() }
+        Gen.post { safeRebuild("hyperlight") }
     }
 
     @JvmStatic
@@ -144,21 +144,15 @@ internal object CornerShortcuts {
 
     @JvmStatic
     fun bindSettings() {
-        Settings.CORNER_LEFT.then { rebuild() }
-        Settings.CORNER_RIGHT.then { rebuild() }
+        Settings.CORNER_LEFT.then { safeRebuild("setting-left") }
+        Settings.CORNER_RIGHT.then { safeRebuild("setting-right") }
     }
 
     @JvmStatic
     fun onSceneChanged() {
         if (!Gen.live()) return
         if (bottom?.get() == null) return
-        Gen.post {
-            try {
-                rebuild()
-            } catch (t: Throwable) {
-                Xp.w(TAG + "scene refresh failed: " + t)
-            }
-        }
+        Gen.post { safeRebuild("scene") }
     }
 
     @JvmStatic
@@ -176,29 +170,53 @@ internal object CornerShortcuts {
      */
     @JvmStatic
     fun onPadSideStep() {
-        val o = overlay ?: return
-        if (o.visibility != View.VISIBLE || !lastSplit) return
-        val host = hostRef?.get() ?: return
-        val dm = host.context.resources.displayMetrics
-        val hostW = if (host.width > 0) host.width else dm.widthPixels
-        val hostH = if (host.height > 0) host.height else dm.heightPixels
-        val sidePos = ClockCollapse.padSidePos()
-        val rects = CornerLayout.place(hostW, hostH, dm.density, true, sidePos, lastBottomInset)
-        if (rects.size < 2) return
-        val lBase = baseRects[0]
-        val rBase = baseRects[1]
-        if (lBase != null && left != null && left!!.visibility == View.VISIBLE) {
-            left!!.translationX = (rects[0].left - lBase.left).toFloat()
-            activeRects[0] = rects[0]
+        try {
+            val o = overlay ?: return
+            if (o.visibility != View.VISIBLE || !lastSplit) return
+            val host = hostRef?.get() ?: return
+            val dm = host.context.resources.displayMetrics
+            val hostW = if (host.width > 0) host.width else dm.widthPixels
+            val hostH = if (host.height > 0) host.height else dm.heightPixels
+            val sidePos = ClockCollapse.padSidePos()
+            val rects = CornerLayout.place(hostW, hostH, dm.density, true, sidePos, lastBottomInset)
+            if (rects.size < 2) return
+            val lBase = baseRects[0]
+            val rBase = baseRects[1]
+            if (lBase != null && left != null && left!!.visibility == View.VISIBLE) {
+                left!!.translationX = (rects[0].left - lBase.left).toFloat()
+                activeRects[0] = rects[0]
+            }
+            if (rBase != null && right != null && right!!.visibility == View.VISIBLE) {
+                right!!.translationX = (rects[1].left - rBase.left).toFloat()
+                activeRects[1] = rects[1]
+            }
+            if (!ClockCollapse.padSideAnimating()) {
+                placedSidePos = Float.NaN
+                Gen.post { safeRebuild("side-swap-end") }
+            }
+        } catch (t: Throwable) {
+            Xp.w(TAG + "onPadSideStep failed: " + t)
         }
-        if (rBase != null && right != null && right!!.visibility == View.VISIBLE) {
-            right!!.translationX = (rects[1].left - rBase.left).toFloat()
-            activeRects[1] = rects[1]
+    }
+
+    /** Rest (non-squeezed) visible disc rects mapped into [targetHost] coordinates. */
+    fun restDiscRectsIn(targetHost: ViewGroup): Array<CornerLayout.Rect?> {
+        val out = arrayOfNulls<CornerLayout.Rect>(2)
+        val o = overlay ?: return out
+        if (o.visibility != View.VISIBLE) return out
+        val hostLoc = IntArray(2)
+        val overlayLoc = IntArray(2)
+        targetHost.getLocationOnScreen(hostLoc)
+        o.getLocationOnScreen(overlayLoc)
+        val dx = overlayLoc[0] - hostLoc[0]
+        val dy = overlayLoc[1] - hostLoc[1]
+        for (i in 0..1) {
+            val d = if (i == 0) left else right
+            val r = activeRects[i] ?: continue
+            if (d == null || d.visibility != View.VISIBLE || d.width <= 0 || d.height <= 0) continue
+            out[i] = CornerLayout.Rect(r.left + dx, r.top + dy, r.right + dx, r.bottom + dy)
         }
-        if (!ClockCollapse.padSideAnimating()) {
-            placedSidePos = Float.NaN
-            rebuild()
-        }
+        return out
     }
 
     /** Active visible disc rects mapped into [targetHost] coordinates (index 0 left, 1 right). */
@@ -263,11 +281,18 @@ internal object CornerShortcuts {
         right?.setGlyphTint(color)
     }
 
+    private fun safeRebuild(where: String) {
+        try {
+            rebuild()
+        } catch (t: Throwable) {
+            Xp.w(TAG + "rebuild($where) failed: " + t)
+        }
+    }
+
     private fun rebuild() {
         val base = bottom?.get() ?: return
         if (!base.isAttachedToWindow) return
         val host = findKeyguardHost(base) ?: return
-        bindHostLayout(host)
         val ctx = host.context
         val dm = ctx.resources.displayMetrics
         val hostW = if (host.width > 0) host.width else dm.widthPixels
@@ -278,6 +303,7 @@ internal object CornerShortcuts {
             clear(host)
             return
         }
+        bindHostLayout(host)
 
         val wantLeft = Settings.CORNER_LEFT.get()
         val wantRight = Settings.CORNER_RIGHT.get()
@@ -431,7 +457,7 @@ internal object CornerShortcuts {
         hostRef = WeakReference(host)
         val listener = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
-                Gen.post { rebuild() }
+                Gen.post { safeRebuild("host-layout") }
             }
         }
         hostLayoutListener = listener
@@ -683,6 +709,9 @@ internal object CornerShortcuts {
         if (o != null && o.parent === host) return o
         drop(host)
         val made = FrameLayout(host.context)
+        // keyguard_root_view is a ConstraintLayout whose blueprint binder calls
+        // ConstraintSet.clone(); every direct child MUST have a non-NO_ID view id.
+        made.id = View.generateViewId()
         // Not clickable: a touch that misses both discs has to reach the lock screen under it.
         made.isClickable = false
         made.isFocusable = false
@@ -702,7 +731,7 @@ internal object CornerShortcuts {
         activeRects[1] = null
         baseRects[0] = null
         baseRects[1] = null
-        if (o != null && o.parent === host) host.removeView(o)
+        (o?.parent as? ViewGroup)?.removeView(o)
     }
 
     /** Takes the discs off and forgets what was placed, so the next one is placed afresh. */

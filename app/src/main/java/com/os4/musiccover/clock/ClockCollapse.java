@@ -403,6 +403,7 @@ public final class ClockCollapse {
     }
 
     private static void stopPadSideAnim() {
+        boolean wasAnim = sPadSideAnim || sPadSideFrame != null || !Float.isNaN(sPadSidePos);
         Choreographer.FrameCallback f = sPadSideFrame;
         sPadSideFrame = null;
         if (f != null) Gen.unframe(f);
@@ -410,8 +411,10 @@ public final class ClockCollapse {
         sPadSidePos = Float.NaN;
         sPadSideVel = 0f;
         sPadSideLastNs = 0L;
-        CornerShortcuts.onPadSideStep();
-        MiniPlayerRuntime.onPadSideStep();
+        if (wasAnim) {
+            CornerShortcuts.onPadSideStep();
+            MiniPlayerRuntime.onPadSideStep();
+        }
     }
 
     /** Whether Pad landscape split mode expands lyrics vertically beyond clock/notification bounds. */

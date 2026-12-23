@@ -301,7 +301,7 @@ internal class ShortcutDiscs(
      */
     private fun squeezeScene(d: Float) {
         val padMode = views.left == null && views.right == null
-        val padRects = if (padMode) CornerShortcuts.activeDiscRectsIn(views.host) else null
+        val padRects = if (padMode) CornerShortcuts.restDiscRectsIn(views.host) else null
         fun disc(side: Int): CoverMorphMotion.Box? {
             if (padMode) {
                 val r = padRects?.get(side) ?: return null

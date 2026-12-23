@@ -96,8 +96,10 @@ internal class MiniPlayerBinding(
         // The torch and the camera are white glyphs; on discs of the light frost they vanished.
         // Tinted as the card's own buttons are, only while the discs are under them, and given
         // back as they were after.
+        val padMode = views.left == null && views.right == null
         val want = ink(title = false).takeIf {
-            shortcutDiscs.discsWanted && shortcutDiscs.discs.any { d -> d?.visibility == View.VISIBLE } && it != android.graphics.Color.WHITE
+            (padMode || (shortcutDiscs.discsWanted && shortcutDiscs.discs.any { d -> d?.visibility == View.VISIBLE })) &&
+                it != android.graphics.Color.WHITE
         }
         if (want == buttonInk) return
         buttonInk = want

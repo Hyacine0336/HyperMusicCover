@@ -68,8 +68,10 @@ internal class MiniPlayerController(
     private var lastPadSidePos = Float.NaN
     private val hostLayoutListener = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
         if ((r - l) != (or - ol) || (b - t) != (ob - ot)) {
-            lastRowTopHostY = Float.NaN
-            schedulePosition()
+            runCatching {
+                lastRowTopHostY = Float.NaN
+                schedulePosition()
+            }.onFailure { Xp.w("MCMini: host layout failed: $it") }
         }
     }
     override val context = host.context
@@ -163,6 +165,9 @@ internal class MiniPlayerController(
         }
         shortcutDiscs.updateDiscs()
         binding.lottiesFollowSight()
+        true
+    } catch (t: Throwable) {
+        Xp.w("MCMini: preDraw failed: $t")
         true
     } finally { android.os.Trace.endSection() } }
 

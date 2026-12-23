@@ -97,10 +97,12 @@ object MiniPlayerRuntime {
             val ctx = Main.sAppCtx ?: return false
             val on = JSONObject(configJson(ctx)).optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS)
             if (on) {
-                HyperLightBridge.setOwnerEnabled("corners", ctx, true) {
-                    bumpGeneration(BUMP_HYPERLIGHT)
-                    refreshSoon()
-                    CornerShortcuts.onMaterialChanged()
+                runCatching {
+                    HyperLightBridge.setOwnerEnabled("mini_corners", ctx, true) {
+                        bumpGeneration(BUMP_HYPERLIGHT)
+                        refreshSoon()
+                        CornerShortcuts.onMaterialChanged()
+                    }
                 }
             }
             return on
@@ -167,10 +169,12 @@ object MiniPlayerRuntime {
             parsed.optBoolean(MiniPlayerConfig.HYPERLIGHT_GLASS)
         val hlGlassChanged = hlGlass != hyperLightGlassSaved
         hyperLightGlassSaved = hlGlass
-        HyperLightBridge.setOwnerEnabled("mini", context, hlGlass) {
-            bumpGeneration(BUMP_HYPERLIGHT)
-            refreshSoon()
-            CornerShortcuts.onMaterialChanged()
+        runCatching {
+            HyperLightBridge.setOwnerEnabled("mini", context, hlGlass) {
+                bumpGeneration(BUMP_HYPERLIGHT)
+                refreshSoon()
+                CornerShortcuts.onMaterialChanged()
+            }
         }
         if (hlGlassChanged) {
             if (!hlGlass) {
@@ -182,7 +186,12 @@ object MiniPlayerRuntime {
             CornerShortcuts.onMaterialChanged()
         }
         syncNotificationGrouping(context)
-        lastRoot?.get()?.let { root -> root.post { attach(root, lastShortcutController?.get()) } }
+        lastRoot?.get()?.let { root ->
+            root.post {
+                runCatching { attach(root, lastShortcutController?.get()) }
+                    .onFailure { Xp.w("MCMini: applyConfig attach failed: $it") }
+            }
+        }
         refresh()
         if (coverIslandChanged) Main.onCoverInIslandChanged()
     }
@@ -359,17 +368,19 @@ object MiniPlayerRuntime {
                 "com.android.keyguard.injector.KeyguardBottomAreaInjector", classLoader)
             Xp.hookAll("sysui.mini.pad_bottom_area", injector, "updateIcons") { chain ->
                 val result = chain.proceed()
-                val self = chain.thisObject ?: return@hookAll result
-                val view = runCatching {
-                    Xp.getObjectField(self, "mKeyguardBottomAreaView") as? View
-                }.getOrNull() ?: return@hookAll result
-                if (view.isAttachedToWindow && isPadShortcutlessHost(view)) {
-                    val host = view.rootView as? ViewGroup
-                    val existing = host?.let { synchronized(controllers) { controllers[it] } }
-                    if (existing == null || (existing.left == null && existing.right == null)) {
+                runCatching {
+                    val self = chain.thisObject ?: return@runCatching
+                    val view = Xp.getObjectField(self, "mKeyguardBottomAreaView") as? View
+                        ?: return@runCatching
+                    if (!view.isAttachedToWindow || !isPadShortcutlessHost(view)) return@runCatching
+                    val host = view.rootView as? ViewGroup ?: return@runCatching
+                    val existing = synchronized(controllers) { controllers[host] }
+                    if (existing == null ||
+                        (existing.left == null && existing.right == null && existing.bottomAnchor !== view)
+                    ) {
                         scheduleInstall(view, null, immediate = false)
                     }
-                }
+                }.onFailure { Xp.w("MCMini: pad bottom area hook failed: $it") }
                 result
             }
         }.onFailure { Xp.w("MCMini: pad bottom area hook unavailable: $it") }
@@ -1175,7 +1186,8 @@ object MiniPlayerRuntime {
     @JvmStatic fun onPadSideStep() {
         val list = synchronized(controllers) { controllers.values.toList() }
         for (h in list) {
-            h.controller.onPadSideStep()
+            runCatching { h.controller.onPadSideStep() }
+                .onFailure { Xp.w("MCMini: onPadSideStep failed: $it") }
         }
     }
 
@@ -1258,7 +1270,7 @@ object MiniPlayerRuntime {
             left = phonePair.first
             right = phonePair.second
             bottomAnchor = null
-        } else if (isPadShortcutlessHost(root)) {
+        } else if (root.isAttachedToWindow && host.isAttachedToWindow && isPadShortcutlessHost(root)) {
             left = null
             right = null
             bottomAnchor = root
@@ -2310,12 +2322,14 @@ object MiniPlayerRuntime {
             } }
             val hlOn = hyperLightGlassEnabled(allowWithoutMiniPlayer)
             if (hlOn) {
-                HyperLightBridge.setOwnerEnabled(
-                    if (allowWithoutMiniPlayer) "corners" else "mini", ctx, true
-                ) {
-                    bumpGeneration(BUMP_HYPERLIGHT)
-                    refreshSoon()
-                    CornerShortcuts.onMaterialChanged()
+                runCatching {
+                    HyperLightBridge.setOwnerEnabled(
+                        if (allowWithoutMiniPlayer) "mini_corners" else "mini", ctx, true
+                    ) {
+                        bumpGeneration(BUMP_HYPERLIGHT)
+                        refreshSoon()
+                        CornerShortcuts.onMaterialChanged()
+                    }
                 }
             }
             val containerBgBlur = container?.let { c ->

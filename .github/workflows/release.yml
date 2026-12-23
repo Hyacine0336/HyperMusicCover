@@ -1,6 +1,6 @@
 name: Release
 
-# A stable release is cut from a tag and from nothing else. Pushing vMAJOR.MINOR.PATCH[.BUILD][-NAME]
+# A stable release is cut from a tag and from nothing else. Pushing vMAJOR.MINOR.PATCH[-NAME]
 # builds that commit, signs it with the real key and publishes it; the tag is the single source of
 # the version, so nothing here has to be kept in step with build.gradle.kts by hand.
 #
@@ -42,33 +42,33 @@ jobs:
           set -euo pipefail
           tag="${{ inputs.tag || github.ref_name }}"
           name="${tag#v}"
-          # A name may carry a channel after the numbers (v0.9.62-Firefly). The code is worked out
+          # A name may carry a channel after the numbers (v0.9.62-Cyrene). The code is worked out
           # from the numbers alone; the whole name is what the APK reports as its version.
           numeric="${name%%-*}"
-          # Three parts, or four with a build number on the end (v0.9.63.1). Every part is checked
-          # before it is used: "0.03" would otherwise split to minor 03 and patch 03, pass the
-          # numeric test below, and publish a versionCode no later v0.0.x could ever climb over.
-          IFS=. read -r major minor patch build <<< "$numeric"
+          # Every part is checked before it is used: "0.03" would otherwise split to minor 03 and
+          # patch 03, pass the numeric test below, and publish a versionCode no later v0.0.x could
+          # ever climb over.
+          IFS=. read -r major minor patch <<< "$numeric"
           if [ -z "${major:-}" ] || [ -z "${minor:-}" ] || [ -z "${patch:-}" ]; then
-            echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH[.BUILD][-NAME]"
+            echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH[-NAME]"
             exit 1
           fi
-          build="${build:-0}"
-          for part in "$major" "$minor" "$patch" "$build"; do
+          for part in "$major" "$minor" "$patch"; do
             case "$part" in
               ''|*[!0-9]*)
-                echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH[.BUILD][-NAME]"
+                echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH[-NAME]"
                 exit 1 ;;
             esac
           done
-          # Monotonic across every tag this scheme can produce, so a later release always
-          # installs over an earlier one without anyone having to remember a counter. The
-          # times 1000 leaves room above each release for the nightlies after it (nightly.yml):
-          # a nightly after 0.7.8 is 708001 and up, over 0.7.8 and under 0.7.9's 709000.
-          # Releases up to 0.7.8 were cut without it (708), and every later code is above that.
+          # Each release on the same numbers is a hundred above the one before it, so a build
+          # always installs over the last one without anyone keeping a counter by hand: the count
+          # of the tags already cut on these numbers is the step. 0.9.62's first release is 962000,
+          # the next 962100, and so on.
+          base=$(( (major * 10000 + minor * 100 + patch) * 1000 ))
+          earlier=$(git tag --list "v${numeric}*" | grep -Fvx "$tag" | wc -l)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "code=$(( (major * 10000 + minor * 100 + patch) * 1000 + build ))" >> "$GITHUB_OUTPUT"
+          echo "code=$(( base + earlier * 100 ))" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with:

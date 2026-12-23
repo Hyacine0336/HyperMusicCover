@@ -24,13 +24,13 @@ import java.lang.ref.WeakReference
 /**
  * The lock screen's two bottom corner shortcuts.
  *
- * Each is a round glass disc with its glyph under the glass, the way a phone's shortcut disc is:
+ * Each is a round glass disc with its glyph over the glass, the way a phone's shortcut disc is:
  * the islands never draw a glyph of their own and never dress a view they have not put through
  * the window first, and both of those are what made the first version of these look wrong.
  *
- * The glyphs are Pad Link's own vector paths, lifted from its APK - it draws them rather than
- * loading a system drawable, and the system drawables turned out to carry a round or opaque
- * background of their own.
+ * The glyphs are the phone lock screen's own, traced off it: solid shapes with real holes, white
+ * at the opacity the phone draws them at, which is what leaves the wallpaper readable through
+ * them. The system drawables were tried and carry a round or opaque background of their own.
  */
 internal object CornerShortcuts {
 
@@ -59,8 +59,6 @@ internal object CornerShortcuts {
     private var polling = false
     private var glyphsLogged = false
     private var lastFire = "none"
-    private var lastGlass = -1
-    private var lastGlyph = -1
 
     private var placedLeft = Int.MIN_VALUE
     private var placedRight = Int.MIN_VALUE
@@ -290,8 +288,6 @@ internal object CornerShortcuts {
         if (disc.parent === host) disc.layoutParams = lp else host.addView(disc, lp)
         disc.setOnClickListener { fire(ctx, action) }
         disc.dress(loader)
-        lastGlass = disc.glassAlpha
-        lastGlyph = disc.glyphAlpha
     }
 
     private fun fire(ctx: Context, action: Int) {
@@ -422,7 +418,6 @@ internal object CornerShortcuts {
             " clockShown=${Main.sContainer?.isShown()} clockAlpha=${Main.sContainer?.alpha}" +
             " clockOnRight=${!ClockCollapse.padLyricsOnRight()}" +
             " glyphs=${Settings.CORNER_LEFT.get()}/${Settings.CORNER_RIGHT.get()}" +
-            " glass=$lastGlass glyphAlpha=$lastGlyph" +
             " fire=$lastFire camera=[${cameraMethods()}] || placed: $lastNote"
     }
 
@@ -455,78 +450,91 @@ internal object CornerShortcuts {
             const val CAMERA = 1
             const val TORCH = 2
 
-            private val TORCH_BOX = floatArrayOf(112f, 110f, 188f, 254f)
+            /** The glyph's longest side as a share of the disc, as the phone's own are. */
+            private const val TORCH_RATIO = 0.50f
+            private const val CAMERA_RATIO = 0.456f
+
+            /** White at the opacity the phone draws its own glyph at, over three wallpapers. */
+            private const val GLYPH_ALPHA = 163
+
+            private val TORCH_BOX = floatArrayOf(144.5f, 2306.0f, 185.5f, 2384.0f)
             private val TORCH_OPS = arrayOf(
-                "moveTo" to floatArrayOf(116.00f, 110.00f),
-                "lineTo" to floatArrayOf(184.00f, 110.00f),
-                "cubicTo" to floatArrayOf(186.21f, 110.00f, 188.00f, 111.79f, 188.00f, 114.00f),
-                "lineTo" to floatArrayOf(188.00f, 118.00f),
-                "cubicTo" to floatArrayOf(188.00f, 120.21f, 186.21f, 122.00f, 184.00f, 122.00f),
-                "lineTo" to floatArrayOf(116.00f, 122.00f),
-                "cubicTo" to floatArrayOf(113.79f, 122.00f, 112.00f, 120.21f, 112.00f, 118.00f),
-                "lineTo" to floatArrayOf(112.00f, 114.00f),
-                "cubicTo" to floatArrayOf(112.00f, 111.79f, 113.79f, 110.00f, 116.00f, 110.00f),
+                "moveTo" to floatArrayOf(147.50f, 2306.00f),
+                "lineTo" to floatArrayOf(182.50f, 2306.00f),
+                "cubicTo" to floatArrayOf(184.16f, 2306.00f, 185.50f, 2307.34f, 185.50f, 2309.00f),
+                "lineTo" to floatArrayOf(185.50f, 2309.00f),
+                "cubicTo" to floatArrayOf(185.50f, 2310.66f, 184.16f, 2312.00f, 182.50f, 2312.00f),
+                "lineTo" to floatArrayOf(147.50f, 2312.00f),
+                "cubicTo" to floatArrayOf(145.84f, 2312.00f, 144.50f, 2310.66f, 144.50f, 2309.00f),
+                "lineTo" to floatArrayOf(144.50f, 2309.00f),
+                "cubicTo" to floatArrayOf(144.50f, 2307.34f, 145.84f, 2306.00f, 147.50f, 2306.00f),
                 "close" to floatArrayOf(),
-                "moveTo" to floatArrayOf(116.00f, 126.00f),
-                "lineTo" to floatArrayOf(184.00f, 126.00f),
-                "lineTo" to floatArrayOf(167.00f, 158.00f),
-                "lineTo" to floatArrayOf(167.00f, 244.00f),
-                "cubicTo" to floatArrayOf(167.00f, 250.00f, 162.00f, 254.00f, 157.00f, 254.00f),
-                "lineTo" to floatArrayOf(143.00f, 254.00f),
-                "cubicTo" to floatArrayOf(138.00f, 254.00f, 133.00f, 250.00f, 133.00f, 244.00f),
-                "lineTo" to floatArrayOf(133.00f, 158.00f),
+                "moveTo" to floatArrayOf(147.00f, 2317.00f),
+                "lineTo" to floatArrayOf(183.00f, 2317.00f),
+                "cubicTo" to floatArrayOf(185.50f, 2317.00f, 186.00f, 2319.00f, 185.50f, 2321.00f),
+                "cubicTo" to floatArrayOf(184.50f, 2326.00f, 175.50f, 2329.00f, 175.50f, 2337.00f),
+                "lineTo" to floatArrayOf(175.50f, 2375.00f),
+                "cubicTo" to floatArrayOf(175.50f, 2379.97f, 171.47f, 2384.00f, 166.50f, 2384.00f),
+                "lineTo" to floatArrayOf(163.50f, 2384.00f),
+                "cubicTo" to floatArrayOf(158.53f, 2384.00f, 154.50f, 2379.97f, 154.50f, 2375.00f),
+                "lineTo" to floatArrayOf(154.50f, 2337.00f),
+                "cubicTo" to floatArrayOf(154.50f, 2329.00f, 145.50f, 2326.00f, 144.50f, 2321.00f),
+                "cubicTo" to floatArrayOf(144.00f, 2319.00f, 144.50f, 2317.00f, 147.00f, 2317.00f),
                 "close" to floatArrayOf(),
-                "moveTo" to floatArrayOf(150.00f, 168.00f),
-                "cubicTo" to floatArrayOf(154.42f, 168.00f, 158.00f, 176.95f, 158.00f, 188.00f),
-                "cubicTo" to floatArrayOf(158.00f, 199.05f, 154.42f, 208.00f, 150.00f, 208.00f),
-                "cubicTo" to floatArrayOf(145.58f, 208.00f, 142.00f, 199.05f, 142.00f, 188.00f),
-                "cubicTo" to floatArrayOf(142.00f, 176.95f, 145.58f, 168.00f, 150.00f, 168.00f),
+                "moveTo" to floatArrayOf(164.00f, 2335.50f),
+                "lineTo" to floatArrayOf(166.00f, 2335.50f),
+                "cubicTo" to floatArrayOf(168.21f, 2335.50f, 170.00f, 2337.29f, 170.00f, 2339.50f),
+                "lineTo" to floatArrayOf(170.00f, 2356.50f),
+                "cubicTo" to floatArrayOf(170.00f, 2358.71f, 168.21f, 2360.50f, 166.00f, 2360.50f),
+                "lineTo" to floatArrayOf(164.00f, 2360.50f),
+                "cubicTo" to floatArrayOf(161.79f, 2360.50f, 160.00f, 2358.71f, 160.00f, 2356.50f),
+                "lineTo" to floatArrayOf(160.00f, 2339.50f),
+                "cubicTo" to floatArrayOf(160.00f, 2337.29f, 161.79f, 2335.50f, 164.00f, 2335.50f),
                 "close" to floatArrayOf(),
-                "moveTo" to floatArrayOf(154.00f, 196.00f),
-                "cubicTo" to floatArrayOf(154.00f, 198.21f, 152.21f, 200.00f, 150.00f, 200.00f),
-                "cubicTo" to floatArrayOf(147.79f, 200.00f, 146.00f, 198.21f, 146.00f, 196.00f),
-                "cubicTo" to floatArrayOf(146.00f, 193.79f, 147.79f, 192.00f, 150.00f, 192.00f),
-                "cubicTo" to floatArrayOf(152.21f, 192.00f, 154.00f, 193.79f, 154.00f, 196.00f),
+                "moveTo" to floatArrayOf(164.00f, 2348.00f),
+                "lineTo" to floatArrayOf(166.00f, 2348.00f),
+                "cubicTo" to floatArrayOf(167.10f, 2348.00f, 168.00f, 2348.90f, 168.00f, 2350.00f),
+                "lineTo" to floatArrayOf(168.00f, 2356.00f),
+                "cubicTo" to floatArrayOf(168.00f, 2357.10f, 167.10f, 2358.00f, 166.00f, 2358.00f),
+                "lineTo" to floatArrayOf(164.00f, 2358.00f),
+                "cubicTo" to floatArrayOf(162.90f, 2358.00f, 162.00f, 2357.10f, 162.00f, 2356.00f),
+                "lineTo" to floatArrayOf(162.00f, 2350.00f),
+                "cubicTo" to floatArrayOf(162.00f, 2348.90f, 162.90f, 2348.00f, 164.00f, 2348.00f),
                 "close" to floatArrayOf(),
             )
 
-            private val CAMERA_BOX = floatArrayOf(78f, 116f, 222f, 232f)
+            private val CAMERA_BOX = floatArrayOf(957.0f, 2315.0f, 1027.0f, 2375.0f)
             private val CAMERA_OPS = arrayOf(
-                "moveTo" to floatArrayOf(94.00f, 128.00f),
-                "lineTo" to floatArrayOf(126.00f, 128.00f),
-                "lineTo" to floatArrayOf(126.00f, 132.00f),
-                "cubicTo" to floatArrayOf(126.00f, 122.00f, 132.00f, 116.00f, 142.00f, 116.00f),
-                "lineTo" to floatArrayOf(158.00f, 116.00f),
-                "cubicTo" to floatArrayOf(168.00f, 116.00f, 174.00f, 122.00f, 174.00f, 132.00f),
-                "lineTo" to floatArrayOf(174.00f, 128.00f),
-                "lineTo" to floatArrayOf(206.00f, 128.00f),
-                "cubicTo" to floatArrayOf(214.84f, 128.00f, 222.00f, 135.16f, 222.00f, 144.00f),
-                "lineTo" to floatArrayOf(222.00f, 216.00f),
-                "cubicTo" to floatArrayOf(222.00f, 224.84f, 214.84f, 232.00f, 206.00f, 232.00f),
-                "lineTo" to floatArrayOf(94.00f, 232.00f),
-                "cubicTo" to floatArrayOf(85.16f, 232.00f, 78.00f, 224.84f, 78.00f, 216.00f),
-                "lineTo" to floatArrayOf(78.00f, 144.00f),
-                "cubicTo" to floatArrayOf(78.00f, 135.16f, 85.16f, 128.00f, 94.00f, 128.00f),
+                "moveTo" to floatArrayOf(965.00f, 2325.00f),
+                "lineTo" to floatArrayOf(972.00f, 2325.00f),
+                "lineTo" to floatArrayOf(981.12f, 2315.88f),
+                "cubicTo" to floatArrayOf(981.71f, 2315.29f, 982.41f, 2315.00f, 983.24f, 2315.00f),
+                "lineTo" to floatArrayOf(1000.76f, 2315.00f),
+                "cubicTo" to floatArrayOf(1001.59f, 2315.00f, 1002.29f, 2315.29f, 1002.88f, 2315.88f),
+                "lineTo" to floatArrayOf(1012.00f, 2325.00f),
+                "lineTo" to floatArrayOf(1019.00f, 2325.00f),
+                "cubicTo" to floatArrayOf(1023.42f, 2325.00f, 1027.00f, 2328.58f, 1027.00f, 2333.00f),
+                "lineTo" to floatArrayOf(1027.00f, 2367.00f),
+                "cubicTo" to floatArrayOf(1027.00f, 2371.42f, 1023.42f, 2375.00f, 1019.00f, 2375.00f),
+                "lineTo" to floatArrayOf(965.00f, 2375.00f),
+                "cubicTo" to floatArrayOf(960.58f, 2375.00f, 957.00f, 2371.42f, 957.00f, 2367.00f),
+                "lineTo" to floatArrayOf(957.00f, 2333.00f),
+                "cubicTo" to floatArrayOf(957.00f, 2328.58f, 960.58f, 2325.00f, 965.00f, 2325.00f),
                 "close" to floatArrayOf(),
-                "moveTo" to floatArrayOf(185.00f, 180.00f),
-                "cubicTo" to floatArrayOf(185.00f, 199.33f, 169.33f, 215.00f, 150.00f, 215.00f),
-                "cubicTo" to floatArrayOf(130.67f, 215.00f, 115.00f, 199.33f, 115.00f, 180.00f),
-                "cubicTo" to floatArrayOf(115.00f, 160.67f, 130.67f, 145.00f, 150.00f, 145.00f),
-                "cubicTo" to floatArrayOf(169.33f, 145.00f, 185.00f, 160.67f, 185.00f, 180.00f),
+                "moveTo" to floatArrayOf(1011.00f, 2348.50f),
+                "cubicTo" to floatArrayOf(1011.00f, 2358.72f, 1002.72f, 2367.00f, 992.50f, 2367.00f),
+                "cubicTo" to floatArrayOf(982.28f, 2367.00f, 974.00f, 2358.72f, 974.00f, 2348.50f),
+                "cubicTo" to floatArrayOf(974.00f, 2338.28f, 982.28f, 2330.00f, 992.50f, 2330.00f),
+                "cubicTo" to floatArrayOf(1002.72f, 2330.00f, 1011.00f, 2338.28f, 1011.00f, 2348.50f),
                 "close" to floatArrayOf(),
-                "moveTo" to floatArrayOf(175.00f, 180.00f),
-                "cubicTo" to floatArrayOf(175.00f, 193.81f, 163.81f, 205.00f, 150.00f, 205.00f),
-                "cubicTo" to floatArrayOf(136.19f, 205.00f, 125.00f, 193.81f, 125.00f, 180.00f),
-                "cubicTo" to floatArrayOf(125.00f, 166.19f, 136.19f, 155.00f, 150.00f, 155.00f),
-                "cubicTo" to floatArrayOf(163.81f, 155.00f, 175.00f, 166.19f, 175.00f, 180.00f),
-                "close" to floatArrayOf(),
-                "moveTo" to floatArrayOf(168.00f, 180.00f),
-                "cubicTo" to floatArrayOf(168.00f, 189.94f, 159.94f, 198.00f, 150.00f, 198.00f),
-                "cubicTo" to floatArrayOf(140.06f, 198.00f, 132.00f, 189.94f, 132.00f, 180.00f),
-                "cubicTo" to floatArrayOf(132.00f, 170.06f, 140.06f, 162.00f, 150.00f, 162.00f),
-                "cubicTo" to floatArrayOf(159.94f, 162.00f, 168.00f, 170.06f, 168.00f, 180.00f),
+                "moveTo" to floatArrayOf(1005.50f, 2348.50f),
+                "cubicTo" to floatArrayOf(1005.50f, 2355.68f, 999.68f, 2361.50f, 992.50f, 2361.50f),
+                "cubicTo" to floatArrayOf(985.32f, 2361.50f, 979.50f, 2355.68f, 979.50f, 2348.50f),
+                "cubicTo" to floatArrayOf(979.50f, 2341.32f, 985.32f, 2335.50f, 992.50f, 2335.50f),
+                "cubicTo" to floatArrayOf(999.68f, 2335.50f, 1005.50f, 2341.32f, 1005.50f, 2348.50f),
                 "close" to floatArrayOf(),
             )
+
 
             private var torchOn = false
 
@@ -578,14 +586,6 @@ internal object CornerShortcuts {
             isClickable = a != NONE
         }
 
-        /** The glass's own opacity last read, -1 before the first dressing. */
-        var glassAlpha = -1
-            private set
-
-        /** The glyph's opacity last drawn at, -1 before the first dressing. */
-        var glyphAlpha = -1
-            private set
-
         /** The module's own material path, the one the islands and the phone's discs go through. */
         fun dress(cl: ClassLoader?) {
             if (cl == null) return
@@ -594,49 +594,27 @@ internal object CornerShortcuts {
             } catch (t: Throwable) {
                 Xp.w(TAG + "material unavailable: " + t)
             }
-            glassAlpha = glassOpacity()
-            glyphAlpha = glyph.setGlassOpacity(glassAlpha)
         }
 
         /**
-         * How opaque the glass under the glyph is: the strongest alpha among the blend colours the
-         * lock screen's own glass recipe puts on an element, 0 when there is no recipe to read.
+         * The glyph, drawn from the phone's own lock screen shortcut shapes and scaled into the
+         * disc.
+         *
+         * Solid, with real holes: the torch's switch slot and the camera's lens ring are cut out of
+         * the path rather than painted over, so the glass shows through them. White at a fixed
+         * opacity, which is what leaves the wallpaper readable through the glyph.
          */
-        private fun glassOpacity(): Int = try {
-            val colors = IslandMaterial.currentBlendColors(context) ?: return 0
-            var a = 0
-            for (c in colors) a = maxOf(a, (c ushr 24) and 0xFF)
-            a
-        } catch (t: Throwable) {
-            0
-        }
-
-        /** The glyph, drawn from Pad Link's paths and scaled into the disc. */
         private class GlyphView(context: Context) : View(context) {
             private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
+                style = Paint.Style.FILL
                 color = Color.WHITE
+                alpha = GLYPH_ALPHA
             }
             private var action = NONE
-            private var alpha = 255
 
             fun setAction(a: Int) {
                 action = a
                 invalidate()
-            }
-
-            /**
-             * [glass] is the glass's own opacity, 0 unread. Returns what the glyph is drawn at.
-             *
-             * A step above the glass, so the glyph is always the more solid of the two, and never
-             * so solid that it stops being a tint of the glass it sits on.
-             */
-            fun setGlassOpacity(glass: Int): Int {
-                alpha = (glass + 40).coerceIn(160, 215)
-                invalidate()
-                return alpha
             }
 
             override fun onDraw(canvas: Canvas) {
@@ -644,18 +622,19 @@ internal object CornerShortcuts {
                 val w = width.toFloat()
                 val h = height.toFloat()
                 if (w <= 0 || h <= 0) return
-                val box = if (action == CAMERA) CAMERA_BOX else TORCH_BOX
-                val ops = if (action == CAMERA) CAMERA_OPS else TORCH_OPS
+                val camera = action == CAMERA
+                val box = if (camera) CAMERA_BOX else TORCH_BOX
+                val ops = if (camera) CAMERA_OPS else TORCH_OPS
+                val ratio = if (camera) CAMERA_RATIO else TORCH_RATIO
                 val bw = box[2] - box[0]
                 val bh = box[3] - box[1]
-                // The glyph's own box, centred in the disc with a margin, longest side fitted.
-                val side = minOf(w, h) * 0.44f
+                // The glyph's own box, centred in the disc, its longest side at the phone's share.
+                val side = minOf(w, h) * ratio
                 val k = side / maxOf(bw, bh)
                 val ox = (w - bw * k) / 2f - box[0] * k
                 val oy = (h - bh * k) / 2f - box[1] * k
-                paint.strokeWidth = maxOf(1.5f, side * 0.07f)
-                paint.alpha = alpha
                 val path = Path()
+                path.fillType = Path.FillType.EVEN_ODD
                 for ((op, a) in ops) {
                     when (op) {
                         "moveTo" -> path.moveTo(a[0] * k + ox, a[1] * k + oy)

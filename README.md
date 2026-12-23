@@ -136,7 +136,7 @@ HyperMusicCover 是一个**澎湃 OS 4（HyperOS 4）** 的音乐锁屏模块，
 - [XGMRXXC/HyperMusicCover](https://github.com/XGMRXXC/HyperMusicCover) — Pad 横屏分支，已合并
 - [Lewewe/HyperMusicCover-Enhanced](https://github.com/Lewewe/HyperMusicCover-Enhanced) — 参考了其实现，未移植代码
 - [KiminonawaResa/HyperLight](https://github.com/KiminonawaResa/HyperLight) — SFG / 柔光玻璃 API 的接入依据
-- Pad Link（`com.padlockshortcuts`）— 角落快捷按钮的两枚图标矢量路径取自其 APK
+- Pad Link（`com.padlockshortcuts`）— 平板角落快捷按钮的思路参考；图标已改为照手机锁屏重画，不再取其矢量路径
 
 ---
 

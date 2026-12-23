@@ -289,6 +289,7 @@ object MiniPlayerRuntime {
         pendingAodRedress.clear()
         dressedViews.clear()
         notificationDressedViews.clear()
+        cornerDressedViews.clear()
         // Rows the transient-removal hook is holding for a morph: with the controllers gone the
         // morph will not land, and the map must not keep telling the stack to keep them. One the
         // stack already tried to take away is waiting on us for it, so it is let go now.
@@ -823,12 +824,19 @@ object MiniPlayerRuntime {
         return materialGeneration
     }
 
+    private val cornerDressedViews = java.util.Collections.newSetFromMap(WeakHashMap<ImageView, Boolean>())
+
+    @JvmStatic fun padCornersUseFullWidth(): Boolean = live().any { it.padCornersWantFullWidth() }
+
+    @JvmStatic fun padCornerSplitProgress(): Float? = live().firstNotNullOfOrNull { it.padCornerSplitProgress() }
+
     /** A recipe arriving for what the islands wear now dresses them again; any other is only kept. */
     private fun installMaterial(classLoader: ClassLoader) {
         IslandMaterial.install(classLoader) { key ->
             if (IslandMaterial.wouldWear(key)) {
                 bumpGeneration(BUMP_RECIPE)
                 refreshSoon()
+                CornerShortcuts.onMaterialChanged()
             }
         }
         // Pre-warm HyperLight SFG snapshot early if opted in so frame 0 already has live params.
@@ -1084,7 +1092,8 @@ object MiniPlayerRuntime {
                         else if (home) "left as the last dim frame" else "redressed"}"
             }
             if (view.isAttachedToWindow) {
-                if (!home) material(view, cl, view in notificationDressedViews)
+                if (!home) material(view, cl, view in notificationDressedViews,
+                    allowWithoutMiniPlayer = view in cornerDressedViews)
             } else {
                 // Out of its window now, dimmed while it was in: dressed again when it comes
                 // back, or it came back dark on a lit screen with nothing left to undo it.
@@ -1097,7 +1106,8 @@ object MiniPlayerRuntime {
                         pendingAodRedress.remove(image)
                         // Use the callback's view: capturing `view` here defeats the weak key.
                         if (Gen.live() && aodDimArgs == null) {
-                            material(image, cl, image in notificationDressedViews)
+                            material(image, cl, image in notificationDressedViews,
+                                allowWithoutMiniPlayer = image in cornerDressedViews)
                             dimNote("redressed on attach")
                         }
                     }
@@ -1665,6 +1675,14 @@ object MiniPlayerRuntime {
         pressed = null
     }
 
+    @JvmStatic
+    internal fun releaseCornerPress() {
+        if (pressedSide >= 0) releasePress()
+    }
+
+    @JvmStatic
+    internal fun isPressingCorner(): Boolean = pressed?.get() != null && pressedSide >= 0
+
     /** The side a press is on: the pill, or a disc's index (0 the torch, 1 the camera). */
     internal const val PRESS_PILL = -1
     internal const val PRESS_SMALL = -2
@@ -2202,6 +2220,7 @@ object MiniPlayerRuntime {
         if (changed) Xp.log("MCMini: dynamic choice -> native")
         live().forEach { it.beginTransition(toNative = true, scene = false) }
         refresh()
+        CornerShortcuts.onSplitStateChanged()
     }
 
     internal fun selectMini(token: Any) {
@@ -2209,16 +2228,19 @@ object MiniPlayerRuntime {
         if (changed) Xp.log("MCMini: dynamic choice -> mini")
         live().forEach { it.beginTransition(toNative = false, scene = false) }
         refresh()
+        CornerShortcuts.onSplitStateChanged()
     }
 
     internal fun chooseNative(token: Any) {
         val changed = synchronized(selectionLock) { sessionSelection.requestNative(token) }
         if (changed) Xp.log("MCMini: dynamic choice -> native (pulled)")
+        CornerShortcuts.onSplitStateChanged()
     }
 
     internal fun chooseMini(token: Any) {
         val changed = synchronized(selectionLock) { sessionSelection.requestMini(token) }
         if (changed) Xp.log("MCMini: dynamic choice -> mini (out of the scene)")
+        CornerShortcuts.onSplitStateChanged()
     }
 
     /** The media card dismissed, its session still alive (MediaCard.sCardRemoved). */
@@ -2355,6 +2377,8 @@ object MiniPlayerRuntime {
                 HyperLightBridge.clearView(view, container)
                 IslandMaterial.replay(view, classLoader)
             }
+            if (allowWithoutMiniPlayer) cornerDressedViews.add(view)
+            else cornerDressedViews.remove(view)
             dressedViews.add(view)
             noteDressing(view, worn, missed)
             // Dressed in the AOD - a small island coming up there: dimmed as the rest are.

@@ -689,6 +689,7 @@ public final class ClockCollapse {
             sExitToAod = false;
             sT = 1f;
             sTv = 0f;
+            CornerShortcuts.onSplitStateChanged();
             hold(padSplit && !ClockViews.anchoredStyle() ? Float.MAX_VALUE : targetY(floor, natural));
             MediaCard.setCardProgressFrom(1f);
             sGlassP = 1f;
@@ -754,6 +755,7 @@ public final class ClockCollapse {
         }
         captureFrom();
         sPadSplitOnExit = sLastPadSplit;
+        CornerShortcuts.onSplitStateChanged();
         sCenterFrom = sCenterK;
         sCenterTo = 0f;
         sCardFrom = MediaCard.cardProgress();
@@ -2025,6 +2027,7 @@ public final class ClockCollapse {
         sExitToAod = false;
         sPadSplitOnExit = false;
         sLastPadSplit = false;
+        CornerShortcuts.onSplitStateChanged();
         sAodHeld = false;
         sAodHoldPending = false;
         sAodLateHeld = false;
@@ -3007,6 +3010,14 @@ public final class ClockCollapse {
         MediaCard.setCardProgressFrom(card);
         sGlassP = glass;
         ClockGlass.applyGlassMorph(glass);
+        if (padLandscape() && MiniPlayerRuntime.padCornerSplitProgress() == null) {
+            if (phase == Phase.ENTER && padSplit() && !MiniPlayerRuntime.padCornersUseFullWidth()) {
+                CornerShortcuts.onLiveSplitProgress(sT);
+            } else if (phase == Phase.EXIT && !sExitToAod && sPadSplitOnExit
+                    && !MiniPlayerRuntime.padCornersUseFullWidth()) {
+                CornerShortcuts.onLiveSplitProgress(1f - sT);
+            }
+        }
     }
 
     private static void frame() {

@@ -1,5 +1,6 @@
 package com.os4.musiccover.island
 
+import com.os4.musiccover.clock.ClockCollapse
 import com.os4.musiccover.cover.CoverMorphMotion
 import com.os4.musiccover.Main
 import com.os4.musiccover.Settings
@@ -333,6 +334,9 @@ internal class CardExchange(
         override fun canSettle(morph: MiniCardMorph, toNative: Boolean) = true
         override fun artBridged() = m.key == MUSIC_ISLAND && rowState.artBridged
         override fun onFrame(morph: MiniCardMorph, progress: Float) {
+            if (m.key == MUSIC_ISLAND && ClockCollapse.padSplit() && !ClockCollapse.exiting()) {
+                CornerShortcuts.onLiveSplitProgress(progress)
+            }
             if (m.key == STACK_ISLAND || LockIslands.isAppGroup(m.key))
                 groupMotion.pileGroup(m.key, progress, morph.miniEndBox())
             moverFrame(m)
@@ -368,6 +372,7 @@ internal class CardExchange(
             stackHost.turnTo(key, true)
             up.morph?.aim(true)
             if (up.cover) Main.miniPlayerTurnScene(true)
+            if (key == MUSIC_ISLAND) CornerShortcuts.onSplitStateChanged()
         } else {
             val native = rowState.nativeFor(key) ?: return false
             val view = views.prepareSmallView(key, pooled = true) ?: return false
@@ -389,6 +394,7 @@ internal class CardExchange(
                 views.recycleSmallView(view)
                 return false
             }
+            if (key == MUSIC_ISLAND) CornerShortcuts.onSplitStateChanged()
         }
         if (out != null && !sendDown(x, key, out, seats)) return true
         // Everyone else on the way home: to its new place, from where it is.
@@ -439,6 +445,10 @@ internal class CardExchange(
             down.morph?.aim(false)
             stackHost.turnTo(out, false)
             if (down.cover) Main.miniPlayerTurnScene(false)
+            if (out == MUSIC_ISLAND) {
+                rowHost.position()
+                CornerShortcuts.onSplitStateChanged()
+            }
             aimEnd(down, outPlace)
         } else {
             val native = rowState.nativeFor(out)
@@ -466,6 +476,10 @@ internal class CardExchange(
             }
             m.morph = morph
             x.movers[out] = m
+            if (out == MUSIC_ISLAND) {
+                rowHost.position()
+                CornerShortcuts.onSplitStateChanged()
+            }
             if (!traced("MC x.downStart") { morph.start() }) {
                 x.movers.remove(out)
                 views.recycleSmallView(view)
@@ -610,6 +624,7 @@ internal class CardExchange(
             "left=${x.movers.size}" + if (completed) "" else " why=" + m.morph?.lastCancel)
         edits.snapSmallOnce = true
         rowHost.refresh()
+        if (key == MUSIC_ISLAND) CornerShortcuts.onSplitStateChanged()
         orderMovers(x)
         if (x.movers.isEmpty() && x.pending == null) endSwitch(x)
     }

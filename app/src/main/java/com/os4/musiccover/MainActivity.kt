@@ -21,43 +21,67 @@ import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.os4.musiccover.ui.component.PagerNavigationSpringSpec
 import com.os4.musiccover.ui.component.liquid.IosLiquidGlassNavigationBar
 import com.os4.musiccover.ui.nav.AppNavHost
+import com.os4.musiccover.ui.nav.MainPagerController
 import com.os4.musiccover.ui.nav.Route
+import com.os4.musiccover.ui.nav.rememberMainPagerController
 import com.os4.musiccover.updater.UpdateCheck
 import com.os4.musiccover.ui.screen.home.HomePageView
 import com.os4.musiccover.ui.screen.settings.SettingsPageView
 import com.os4.musiccover.ui.theme.AppTheme
+import com.os4.musiccover.ui.util.LocalIsWideScreen
 import com.os4.musiccover.ui.util.LocalOs4Ui
 import com.os4.musiccover.ui.util.LocalPageBackdrop
 import com.os4.musiccover.ui.util.isInDarkTheme
 import com.os4.musiccover.ui.welcome.SplashIcon
 import com.os4.musiccover.ui.welcome.WelcomeScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -77,12 +101,16 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
 import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.material.EdgeStrokes
 import top.yukonga.miuix.kmp.material.GlassDefaults
+import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
+import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.edgeStroke
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -446,6 +474,9 @@ internal fun MainScreen(
     isBlurEnabled: Boolean,
     resumeKey: Int,
     backEnabled: Boolean,
+    screenVisible: Boolean = backEnabled,
+    mainPager: MainPagerController = rememberMainPagerController(),
+    hasUpdate: Boolean = UpdateCheck.result != null,
     onNavigate: (Route) -> Unit,
     onThemeModeChange: (ColorSchemeMode) -> Unit,
     onFloatingNavbarChange: (Boolean) -> Unit,
@@ -453,11 +484,8 @@ internal fun MainScreen(
     onBlurEnabledChange: (Boolean) -> Unit,
     onShowWelcome: () -> Unit,
 ) {
-    val pagerState = rememberPagerState(pageCount = { 2 })
-    var selectedIndex by remember { mutableIntStateOf(0) }
-    var isNavigating by remember { mutableStateOf(false) }
-    var navJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val scope = rememberCoroutineScope()
+    val pagerState = mainPager.pagerState
+    val selectedIndex = mainPager.selectedPage
     val items = listOf(
         stringResource(R.string.tab_home),
         stringResource(R.string.tab_settings),
@@ -466,20 +494,6 @@ internal fun MainScreen(
     // ImageVectors, so materialise each one once instead of rebuilding it on every recomposition.
     val icons = remember {
         listOf(MiuixIcons.Symbol.HomeScreen.toImageVector(), MiuixIcons.Symbol.Settings.toImageVector())
-    }
-
-    // The settings tab carries a dot while a release is waiting. The check runs once when the
-    // app starts (see below); this only picks up its answer. `UpdateCheck.result` is a plain
-    // volatile field rather than Compose state, so an answer that lands after this composed is
-    // polled for, bounded, and the poll also stops once a check has been recorded either way.
-    var hasUpdate by remember { mutableStateOf(UpdateCheck.result != null) }
-    LaunchedEffect(resumeKey) {
-        hasUpdate = UpdateCheck.result != null
-        repeat(120) {
-            if (hasUpdate || UpdateCheck.isFresh()) return@LaunchedEffect
-            delay(500)
-            hasUpdate = UpdateCheck.result != null
-        }
     }
 
     /**
@@ -496,17 +510,15 @@ internal fun MainScreen(
      * The lambdas are remembered so the parameter is the same instance every recomposition -
      * otherwise every page is unskippable and the split buys nothing.
      */
-    val onHomePage = remember { derivedStateOf { pagerState.currentPage == 0 } }
+    val onHomePage = remember(pagerState) { derivedStateOf { pagerState.currentPage == 0 } }
     // A route over the pager means the home page is not on screen even though its pager page is
     // still the current one: the page's own effects (and its background shader) key off this.
-    val isHomeCurrent: () -> Boolean = remember(onHomePage, backEnabled) {
-        { backEnabled && onHomePage.value }
+    val isHomeCurrent: () -> Boolean = remember(onHomePage, screenVisible) {
+        { screenVisible && onHomePage.value }
     }
 
     LaunchedEffect(pagerState.currentPage) {
-        if (!isNavigating && selectedIndex != pagerState.currentPage) {
-            selectedIndex = pagerState.currentPage
-        }
+        mainPager.syncPage()
     }
 
     val surfaceColor = MiuixTheme.colorScheme.surface
@@ -520,67 +532,35 @@ internal fun MainScreen(
     val backdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
     val navBarMode = if (!isFloatingNavbar) 0 else if (!isLiquidGlass) 1 else 2
 
-    fun goToPage(index: Int) {
-        if (index == selectedIndex) return
-        navJob?.cancel()
-        selectedIndex = index
-        isNavigating = true
-        navJob = scope.launch {
-            val myJob = coroutineContext.job
-            try {
-                pagerState.scroll(MutatePriority.UserInput) {
-                    val layoutInfo = pagerState.layoutInfo
-                    val pageSize = layoutInfo.pageSize + layoutInfo.pageSpacing
-                    val currentDistanceInPages =
-                        index - pagerState.currentPage - pagerState.currentPageOffsetFraction
-                    val scrollPixels = currentDistanceInPages * pageSize
-                    var previousValue = 0f
-                    animate(
-                        initialValue = 0f,
-                        targetValue = scrollPixels,
-                        animationSpec = PagerNavigationSpringSpec,
-                    ) { currentValue, _ ->
-                        previousValue += scrollBy(currentValue - previousValue)
-                    }
-                }
-                if (pagerState.currentPage != index) {
-                    pagerState.scrollToPage(index)
-                }
-            } finally {
-                if (navJob == myJob) {
-                    isNavigating = false
-                    if (pagerState.currentPage != index) {
-                        selectedIndex = pagerState.currentPage
-                    }
-                }
-            }
-        }
-    }
-
     // Back goes to the first page before it leaves the app, the way KernelSU's does: enabled
     // only off the first page, so on the first one the system handles it as usual. Going through
-    // goToPage rather than the pager directly means back and tapping the tab are the same
+    // animateToPage rather than the pager directly means back and tapping the tab are the same
     // action, down to the refresh the pages do when they come to the front.
     //
     // Off while a route sits over the pager: that route owns back, and this handler is still
     // composed underneath it.
-    BackHandler(enabled = backEnabled && selectedIndex != 0) { goToPage(0) }
+    BackHandler(enabled = backEnabled && selectedIndex != 0) { mainPager.animateToPage(0) }
+
+    // On wide screens, AppNavHost renders the persistent Miuix NavigationRail / GlassNavigationRail.
+    val isWideScreen = LocalIsWideScreen.current
 
     Scaffold(
         bottomBar = {
-            BottomNavigationBar(
-                mode = navBarMode,
-                items = items,
-                icons = icons,
-                selectedIndex = selectedIndex,
-                backdrop = backdrop,
-                blurActive = isBlurEnabled,
-                showSettingsBadge = hasUpdate,
-                onItemSelected = { index -> goToPage(index) },
-            )
+            if (!isWideScreen) {
+                BottomNavigationBar(
+                    mode = navBarMode,
+                    items = items,
+                    icons = icons,
+                    selectedIndex = selectedIndex,
+                    backdrop = backdrop,
+                    blurActive = isBlurEnabled,
+                    showSettingsBadge = hasUpdate,
+                    onItemSelected = { index -> mainPager.animateToPage(index) },
+                )
+            }
         }
     ) { globalPadding ->
-        val navBarHeight = globalPadding.calculateBottomPadding()
+        val navBarHeight = if (isWideScreen) 0.dp else globalPadding.calculateBottomPadding()
         Box(
             modifier = Modifier
                 .fillMaxSize()

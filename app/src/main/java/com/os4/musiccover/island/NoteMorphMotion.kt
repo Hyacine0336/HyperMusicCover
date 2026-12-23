@@ -1,5 +1,6 @@
 package com.os4.musiccover.island
 
+import com.os4.musiccover.clock.ClockCollapse
 import com.os4.musiccover.cover.CoverMorphMotion
 import com.os4.musiccover.Main
 import com.os4.musiccover.Gen
@@ -439,6 +440,9 @@ internal class NoteMorphMotion(
         override fun artBridged() = key == MUSIC_ISLAND && rowState.artBridged
 
         override fun onFrame(morph: MiniCardMorph, progress: Float) {
+            if (key == MUSIC_ISLAND && ClockCollapse.padSplit() && !ClockCollapse.exiting()) {
+                CornerShortcuts.onLiveSplitProgress(progress)
+            }
             if ((key == STACK_ISLAND || LockIslands.isAppGroup(key)) &&
                 rowState.morph === morph) groupMotion.pileGroup(key, progress, morph.miniEndBox())
             val f = flightState.flight ?: return
@@ -483,6 +487,7 @@ internal class NoteMorphMotion(
             if (key == STACK_ISLAND || LockIslands.isAppGroup(key)) groupMotion.endPile(toNative)
             if (key == MUSIC_ISLAND) edits.morphScene = false
             if (rowState.morph === morph) edits.morph = null
+            if (key == MUSIC_ISLAND) CornerShortcuts.onSplitStateChanged()
             noteDragMotion.noteDrag = null
             val flew = flightState.flight != null
             val home = flightState.flightHome

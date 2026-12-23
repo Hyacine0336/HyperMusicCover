@@ -65,6 +65,9 @@ import com.os4.musiccover.ui.util.GlassPageBar
 import com.os4.musiccover.ui.util.PageBackButton
 import com.os4.musiccover.ui.util.LocalOs4Ui
 import com.os4.musiccover.ui.util.LocalPageBackdrop
+import com.os4.musiccover.ui.util.LocalRailOverlayStart
+import com.os4.musiccover.ui.util.LocalUseGlassRail
+import com.os4.musiccover.ui.util.railOverlayStartPadding
 import com.os4.musiccover.ui.util.ColorBlendToken
 import com.os4.musiccover.ui.util.isInDarkTheme
 import com.os4.musiccover.ui.util.openQqGroup
@@ -284,11 +287,14 @@ private fun AboutContent(
     ) {
 
         // Scrollable content
+        val useGlassRail = LocalUseGlassRail.current
+        val overlayStart = LocalRailOverlayStart.current
         LazyColumn(
             overscrollEffect = null,
             state = lazyListState,
             modifier = Modifier
                 .fillMaxSize()
+                .then(if (useGlassRail) Modifier.railOverlayStartPadding(overlayStart) else Modifier)
                 .pageScrollModifiers(
                     showTopAppBar = true,
                     topAppBarScrollBehavior = topAppBarScrollBehavior,
@@ -482,6 +488,7 @@ private fun AboutContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (useGlassRail) Modifier.railOverlayStartPadding(overlayStart) else Modifier)
                 .padding(
                     top = logoPadding.calculateTopPadding() + 52.dp,
                     start = logoPadding.calculateLeftPadding(LayoutDirection.Ltr),

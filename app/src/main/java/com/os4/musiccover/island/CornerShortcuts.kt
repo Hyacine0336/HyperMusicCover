@@ -11,12 +11,19 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.os.Looper
+import android.os.SystemClock
 import android.os.UserHandle
 import android.provider.MediaStore
+import android.view.Choreographer
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import android.widget.ImageView
 import com.os4.musiccover.Gen
 import com.os4.musiccover.Main
 import com.os4.musiccover.PadLayout
@@ -89,15 +96,33 @@ internal object CornerShortcuts {
     /** Current host-space rects (index 0 left, 1 right) when visible on lock screen. */
     private val activeRects = arrayOfNulls<CornerLayout.Rect>(2)
     private val baseRects = arrayOfNulls<CornerLayout.Rect>(2)
+    private val liveLeftX = FloatArray(2)
+    private val liveTopY = FloatArray(2)
+    private val squeezeShiftX = FloatArray(2)
     private var lastBottomInset = 0
     private var lastSplit = false
     private var lastSidePos = 0f
+    private var animSidePos = 0f
+
+    /** Critically-damped spring for smooth corner slide between clock half (1f) and display corners (0f). */
+    private var splitPos = 0f
+    private var splitTarget = 0f
+    private var splitVel = 0f
+    private var splitAnimating = false
+    private var splitLastNs = 0L
+    private var splitFrame: Choreographer.FrameCallback? = null
 
     private var torchManager: CameraManager? = null
     private var torchCameraId: String? = null
     private var torchCallback: CameraManager.TorchCallback? = null
     @Volatile private var torchOn = false
     @Volatile private var torchSeen = false
+
+    private var touchSide = -1
+    private var touchDownX = 0f
+    private var touchDownY = 0f
+    private var touchGone = false
+    private var localPressSide = -1
 
     private val hlCallback: () -> Unit = {
         placedVisible = -1
@@ -159,9 +184,150 @@ internal object CornerShortcuts {
     fun onMaterialChanged() {
         if (!Gen.live()) return
         Gen.post {
-            left?.takeIf { it.visibility == View.VISIBLE }?.dress(loader)
-            right?.takeIf { it.visibility == View.VISIBLE }?.dress(loader)
+            left?.takeIf { it.visibility == View.VISIBLE }?.markDressStale()
+            right?.takeIf { it.visibility == View.VISIBLE }?.markDressStale()
         }
+    }
+
+    /**
+     * Drives [splitPos] 1:1 from live morph progress (`0f` = bottom-center island / full-display
+     * corners, `1f` = expanded card / split clock half) without fighting [rebuild] or side swaps.
+     */
+    @JvmStatic
+    fun onLiveSplitProgress(progress: Float) {
+        if (!Gen.live()) return
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            Gen.post { onLiveSplitProgress(progress) }
+            return
+        }
+        val o = overlay ?: return
+        if (o.visibility != View.VISIBLE) return
+        val host = hostRef?.get() ?: return
+        val dm = host.context.resources.displayMetrics
+        val hostW = if (host.width > 0) host.width else dm.widthPixels
+        val hostH = if (host.height > 0) host.height else dm.heightPixels
+        if (!PadLayout.isPadLandscape(hostW, hostH, dm.density)) return
+        stopSplitAnim()
+        val p = progress.coerceIn(0f, 1f)
+        splitPos = p
+        splitTarget = p
+        lastSplit = p > 0.001f
+        placedSplit = if (p >= 0.5f) 1 else 0
+        val side = if (ClockCollapse.padSideAnimating() || lastSplit) {
+            ClockCollapse.padSidePos().also { animSidePos = it }
+        } else {
+            animSidePos
+        }
+        applyHorizontalPositions(host, splitPos, side)
+    }
+
+    /**
+     * Called immediately when Pad split or music-island collapse state changes so the corner discs
+     * start sliding on the exact same frame as the island/media-card morph instead of waiting for
+     * the 250ms fallback poll.
+     */
+    @JvmStatic
+    fun onSplitStateChanged() {
+        if (!Gen.live() || bottom?.get() == null) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            safeRebuild("split")
+        } else {
+            Gen.post { safeRebuild("split") }
+        }
+    }
+
+    private fun wantSplit(isLandscape: Boolean): Boolean =
+        isLandscape &&
+            ClockCollapse.padSplit() &&
+            !ClockCollapse.exiting() &&
+            !MiniPlayerRuntime.padCornersUseFullWidth()
+
+    private fun applyHorizontalPositions(host: ViewGroup, splitK: Float, sidePos: Float) {
+        val dm = host.context.resources.displayMetrics
+        val hostW = if (host.width > 0) host.width else dm.widthPixels
+        val hostH = if (host.height > 0) host.height else dm.heightPixels
+        val rects = CornerLayout.place(hostW, hostH, dm.density, splitK, sidePos, lastBottomInset)
+        if (rects.size < 2) return
+        for (i in 0..1) {
+            val d = if (i == 0) left else right
+            if (d == null || d.visibility != View.VISIBLE) {
+                activeRects[i] = null
+                continue
+            }
+            liveLeftX[i] = rects[i].left.toFloat()
+            liveTopY[i] = rects[i].top.toFloat()
+            activeRects[i] = rects[i]
+            d.translationX = liveLeftX[i] + squeezeShiftX[i]
+            d.translationY = liveTopY[i]
+        }
+    }
+
+    private fun animateSplitTo(target: Float) {
+        val clamped = target.coerceIn(0f, 1f)
+        if (splitAnimating && kotlin.math.abs(splitTarget - clamped) < 0.001f) return
+        if (!splitAnimating && kotlin.math.abs(splitPos - clamped) < 0.001f) {
+            splitPos = clamped
+            splitTarget = clamped
+            return
+        }
+        splitTarget = clamped
+        if (splitAnimating) return
+        splitAnimating = true
+        splitLastNs = 0L
+        val cb = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (!Gen.live() || !splitAnimating) {
+                    stopSplitAnim()
+                    return
+                }
+                val host = hostRef?.get()
+                val o = overlay
+                if (host == null || o == null || o.visibility != View.VISIBLE) {
+                    stopSplitAnim()
+                    return
+                }
+                val dt = if (splitLastNs == 0L) 1f / 60f
+                    else ((frameTimeNanos - splitLastNs) / 1e9f).coerceIn(1f / 240f, 1f / 20f)
+                splitLastNs = frameTimeNanos
+                val response = Settings.SPRING.get().coerceIn(0.32f, 0.55f)
+                val w0 = (2.0 * Math.PI / response).toFloat()
+                val x0 = splitPos - splitTarget
+                val v0 = splitVel
+                val decay = kotlin.math.exp((-w0 * dt).toDouble()).toFloat()
+                val c2 = v0 + w0 * x0
+                splitPos = (splitTarget + (x0 + c2 * dt) * decay).coerceIn(0f, 1f)
+                splitVel = (c2 - w0 * (x0 + c2 * dt)) * decay
+                val side = if (lastSplit && ClockCollapse.padSideAnimating()) {
+                    ClockCollapse.padSidePos().also { animSidePos = it }
+                } else {
+                    animSidePos
+                }
+                if (kotlin.math.abs(splitPos - splitTarget) < 0.001f &&
+                    kotlin.math.abs(splitVel) < 0.003f
+                ) {
+                    splitPos = splitTarget
+                    splitVel = 0f
+                    splitAnimating = false
+                    splitFrame = null
+                    splitLastNs = 0L
+                    applyHorizontalPositions(host, splitPos, side)
+                } else {
+                    applyHorizontalPositions(host, splitPos, side)
+                    Gen.frame(this)
+                }
+            }
+        }
+        splitFrame = cb
+        Gen.frame(cb)
+    }
+
+    private fun stopSplitAnim() {
+        val f = splitFrame
+        splitFrame = null
+        if (f != null) Gen.unframe(f)
+        splitAnimating = false
+        splitVel = 0f
+        splitLastNs = 0L
     }
 
     /**
@@ -172,23 +338,11 @@ internal object CornerShortcuts {
     fun onPadSideStep() {
         try {
             val o = overlay ?: return
-            if (o.visibility != View.VISIBLE || !lastSplit) return
+            if (o.visibility != View.VISIBLE) return
             val host = hostRef?.get() ?: return
-            val dm = host.context.resources.displayMetrics
-            val hostW = if (host.width > 0) host.width else dm.widthPixels
-            val hostH = if (host.height > 0) host.height else dm.heightPixels
-            val sidePos = ClockCollapse.padSidePos()
-            val rects = CornerLayout.place(hostW, hostH, dm.density, true, sidePos, lastBottomInset)
-            if (rects.size < 2) return
-            val lBase = baseRects[0]
-            val rBase = baseRects[1]
-            if (lBase != null && left != null && left!!.visibility == View.VISIBLE) {
-                left!!.translationX = (rects[0].left - lBase.left).toFloat()
-                activeRects[0] = rects[0]
-            }
-            if (rBase != null && right != null && right!!.visibility == View.VISIBLE) {
-                right!!.translationX = (rects[1].left - rBase.left).toFloat()
-                activeRects[1] = rects[1]
+            if (lastSplit || splitPos > 0.001f) {
+                animSidePos = ClockCollapse.padSidePos()
+                applyHorizontalPositions(host, splitPos, animSidePos)
             }
             if (!ClockCollapse.padSideAnimating()) {
                 placedSidePos = Float.NaN
@@ -212,9 +366,10 @@ internal object CornerShortcuts {
         val dy = overlayLoc[1] - hostLoc[1]
         for (i in 0..1) {
             val d = if (i == 0) left else right
-            val r = activeRects[i] ?: continue
             if (d == null || d.visibility != View.VISIBLE || d.width <= 0 || d.height <= 0) continue
-            out[i] = CornerLayout.Rect(r.left + dx, r.top + dy, r.right + dx, r.bottom + dy)
+            val l = kotlin.math.round(liveLeftX[i]).toInt() + dx
+            val t = kotlin.math.round(liveTopY[i]).toInt() + dy
+            out[i] = CornerLayout.Rect(l, t, l + d.width, t + d.height)
         }
         return out
     }
@@ -239,7 +394,7 @@ internal object CornerShortcuts {
     }
 
     /** Returns 0 (left) or 1 (right) if screen coordinates fall on an active visible corner disc. */
-    fun hitDisc(rawX: Float, rawY: Float): Int? {
+    fun hitDisc(rawX: Float, rawY: Float, padDp: Float = 0f): Int? {
         val o = overlay ?: return null
         if (o.visibility != View.VISIBLE) return null
         val loc = IntArray(2)
@@ -247,31 +402,109 @@ internal object CornerShortcuts {
             val d = if (i == 0) left else right
             if (d == null || d.visibility != View.VISIBLE || d.width <= 0 || d.height <= 0) continue
             d.getLocationOnScreen(loc)
-            if (rawX >= loc[0] && rawX <= loc[0] + d.width &&
-                rawY >= loc[1] && rawY <= loc[1] + d.height) {
+            val pad = if (padDp > 0f) padDp * d.resources.displayMetrics.density else 0f
+            if (rawX >= loc[0] - pad && rawX <= loc[0] + d.width + pad &&
+                rawY >= loc[1] - pad && rawY <= loc[1] + d.height + pad) {
                 return i
             }
         }
         return null
     }
 
+    /**
+     * Routes shade-window touches directly to active corner discs before keyguard/panel gesture
+     * interceptors above `keyguard_root_view` can swallow or cancel them.
+     */
+    @JvmStatic
+    fun routeTouch(ev: MotionEvent): Boolean {
+        val action = ev.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            resetTouch()
+            if (!canShowOnLockScreen()) return false
+            val side = hitDisc(ev.rawX, ev.rawY, padDp = 8f) ?: return false
+            val d = (if (side == 0) left else right) ?: return false
+            if (d.visibility != View.VISIBLE || d.currentAction() == Disc.NONE) return false
+            touchSide = side
+            touchDownX = ev.rawX
+            touchDownY = ev.rawY
+            touchGone = false
+            if (!MiniPlayerRuntime.isPressingCorner() &&
+                d.scaleX == 1f && d.scaleY == 1f && squeezeShiftX[side] == 0f
+            ) {
+                localPressSide = side
+                d.scaleX = 0.90f
+                d.scaleY = 0.90f
+            }
+            return true
+        }
+        if (touchSide < 0) return false
+        when (action) {
+            MotionEvent.ACTION_MOVE -> {
+                if (!touchGone) {
+                    val d = if (touchSide == 0) left else right
+                    if (d != null) {
+                        val slop = ViewConfiguration.get(d.context).scaledTouchSlop
+                        if (kotlin.math.hypot(ev.rawX - touchDownX, ev.rawY - touchDownY) > slop) {
+                            touchGone = true
+                            MiniPlayerRuntime.releaseCornerPress()
+                            clearLocalPress()
+                        }
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val side = touchSide
+                val gone = touchGone
+                val d = if (side == 0) left else right
+                resetTouch()
+                if (!gone && d != null && d.visibility == View.VISIBLE && d.currentAction() != Disc.NONE) {
+                    d.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                    fire(d.context, d.currentAction())
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                resetTouch()
+                return true
+            }
+        }
+        return true
+    }
+
+    private fun clearLocalPress() {
+        val side = localPressSide
+        if (side < 0) return
+        localPressSide = -1
+        val d = (if (side == 0) left else right) ?: return
+        if (squeezeShiftX[side] == 0f) {
+            d.scaleX = 1f
+            d.scaleY = 1f
+        }
+    }
+
+    private fun resetTouch() {
+        clearLocalPress()
+        touchSide = -1
+        touchGone = false
+    }
+
     /** Applies [MiniSqueeze] deformation to an active corner disc without altering LayoutParams. */
     fun applySqueeze(side: Int, shiftX: Float, scaleX: Float, scaleY: Float) {
         val d = (if (side == 0) left else right) ?: return
         if (d.visibility != View.VISIBLE) return
-        val base = baseRects[side]
-        val live = activeRects[side]
-        val sideDx = if (base != null && live != null) (live.left - base.left).toFloat() else 0f
-        d.translationX = sideDx + shiftX
+        squeezeShiftX[side] = shiftX
+        d.translationX = liveLeftX[side] + shiftX
+        d.translationY = liveTopY[side]
         d.scaleX = scaleX
         d.scaleY = scaleY
     }
 
     fun clearSqueeze(side: Int) {
+        squeezeShiftX[side] = 0f
         val d = (if (side == 0) left else right) ?: return
-        val base = baseRects[side]
-        val live = activeRects[side]
-        d.translationX = if (base != null && live != null) (live.left - base.left).toFloat() else 0f
+        d.translationX = liveLeftX[side]
+        d.translationY = liveTopY[side]
         d.scaleX = 1f
         d.scaleY = 1f
     }
@@ -316,6 +549,8 @@ internal object CornerShortcuts {
 
         val visible = canShowOnLockScreen()
         if (!visible) {
+            resetTouch()
+            stopSplitAnim()
             activeRects[0] = null
             activeRects[1] = null
             overlay?.visibility = View.GONE
@@ -328,30 +563,67 @@ internal object CornerShortcuts {
         }
 
         val isLandscape = PadLayout.isPadLandscape(hostW, hostH, dm.density)
-        val split = isLandscape && ClockCollapse.padSplit()
-        val sidePos = if (split) ClockCollapse.padSidePos() else 0f
+        val liveProgress = if (isLandscape && ClockCollapse.padSplit() && !ClockCollapse.exiting()) {
+            MiniPlayerRuntime.padCornerSplitProgress()
+        } else {
+            null
+        }
+        val split = wantSplit(isLandscape)
+        val sidePos = if (split || (liveProgress ?: 0f) > 0.001f) ClockCollapse.padSidePos() else animSidePos
         val bottomInset = ClockCollapse.safeBottomInset(host).toInt()
-        val rects = CornerLayout.place(hostW, hostH, dm.density, split, sidePos, bottomInset)
-        if (rects.size < 2) return
-
         val splitInt = if (split) 1 else 0
-        if (wantLeft == placedLeft && wantRight == placedRight &&
-            splitInt == placedSplit &&
-            (placedSidePos == sidePos || (placedSidePos.isNaN() && !ClockCollapse.padSideAnimating())) &&
-            rects[0].left == placedX0 && rects[1].left == placedX1 &&
-            rects[0].top == placedTop &&
-            hostW == placedW && hostH == placedH &&
-            bottomInset == placedInset &&
-            placedVisible == 1
-        ) {
+        val overlayLive = overlay?.let {
+            it.parent === host && it.visibility == View.VISIBLE && it.alpha == 1f
+        } ?: false
+        val structuralChange = !overlayLive ||
+            wantLeft != placedLeft || wantRight != placedRight ||
+            hostW != placedW || hostH != placedH ||
+            bottomInset != placedInset ||
+            placedVisible != 1
+
+        if (!structuralChange) {
+            if (liveProgress != null) {
+                stopSplitAnim()
+                splitPos = liveProgress
+                splitTarget = liveProgress
+                lastSplit = liveProgress > 0.001f
+                placedSplit = if (liveProgress >= 0.5f) 1 else 0
+                val liveSide = if (ClockCollapse.padSideAnimating() || lastSplit) {
+                    ClockCollapse.padSidePos().also { animSidePos = it }
+                } else {
+                    animSidePos
+                }
+                applyHorizontalPositions(host, splitPos, liveSide)
+            } else {
+                val targetSplit = if (split) 1f else 0f
+                if (splitInt != placedSplit || (!splitAnimating && kotlin.math.abs(splitPos - targetSplit) > 0.001f)) {
+                    if (split) animSidePos = ClockCollapse.padSidePos()
+                    placedSplit = splitInt
+                    lastSplit = split
+                    placedSidePos = animSidePos
+                    animateSplitTo(targetSplit)
+                } else if (split && sidePos != placedSidePos && !ClockCollapse.padSideAnimating()) {
+                    animSidePos = sidePos
+                    placedSidePos = sidePos
+                    applyHorizontalPositions(host, splitPos, animSidePos)
+                }
+            }
             poll()
             return
         }
 
+        stopSplitAnim()
+        if (split || (liveProgress ?: 0f) > 0.001f) animSidePos = ClockCollapse.padSidePos()
+        splitPos = liveProgress ?: if (split) 1f else 0f
+        splitTarget = splitPos
+        lastSplit = splitPos > 0.001f
+        val rects = CornerLayout.place(hostW, hostH, dm.density, splitPos, animSidePos, bottomInset)
+        if (rects.size < 2) return
+
         placedLeft = wantLeft
         placedRight = wantRight
         placedSplit = splitInt
-        placedSidePos = sidePos
+        placedSidePos = animSidePos
         placedX0 = rects[0].left
         placedX1 = rects[1].left
         placedTop = rects[0].top
@@ -361,11 +633,17 @@ internal object CornerShortcuts {
         placedVisible = 1
         lastBottomInset = bottomInset
         lastSplit = split
-        lastSidePos = sidePos
+        lastSidePos = animSidePos
         baseRects[0] = if (wantLeft != Disc.NONE) rects[0] else null
         baseRects[1] = if (wantRight != Disc.NONE) rects[1] else null
         activeRects[0] = baseRects[0]
         activeRects[1] = baseRects[1]
+        liveLeftX[0] = rects[0].left.toFloat()
+        liveLeftX[1] = rects[1].left.toFloat()
+        liveTopY[0] = rects[0].top.toFloat()
+        liveTopY[1] = rects[1].top.toFloat()
+        squeezeShiftX[0] = 0f
+        squeezeShiftX[1] = 0f
 
         lastNote = "screen=${hostW}x${hostH} land=$isLandscape split=$split inset=$bottomInset" +
             " bar=${panelBar() ?: "none"} sbState=${MiniPlayerScene.statusBarState}" +
@@ -377,12 +655,14 @@ internal object CornerShortcuts {
 
         val hostOverlay = overlay(host)
         hostOverlay.visibility = View.VISIBLE
+        hostOverlay.alpha = 1f
         if (!glyphsLogged) {
             glyphsLogged = true
             Xp.log(TAG + "glyphs: phone-traced paths, drawn over the glass")
         }
         place(hostOverlay, disc(hostOverlay, 0), rects[0], wantLeft, ctx)
         place(hostOverlay, disc(hostOverlay, 1), rects[1], wantRight, ctx)
+        hostOverlay.invalidate()
         poll()
     }
 
@@ -524,26 +804,41 @@ internal object CornerShortcuts {
             return
         }
         disc.visibility = View.VISIBLE
-        disc.translationX = 0f
         disc.scaleX = 1f
         disc.scaleY = 1f
         val lp = FrameLayout.LayoutParams(rect.width(), rect.height())
-        lp.leftMargin = rect.left
-        lp.topMargin = rect.top
-        if (disc.parent === host) disc.layoutParams = lp else host.addView(disc, lp)
-        disc.setOnClickListener { fire(ctx, action) }
+        if (disc.parent === host) {
+            val cur = disc.layoutParams
+            if (cur == null || cur.width != rect.width() || cur.height != rect.height()) {
+                disc.layoutParams = lp
+            }
+        } else {
+            host.addView(disc, lp)
+        }
+        disc.translationX = rect.left.toFloat()
+        disc.translationY = rect.top.toFloat()
+        if (action == Disc.TORCH) {
+            ctx.getSystemService(CameraManager::class.java)?.let(::ensureTorchCallback)
+        }
         disc.dress(loader)
+        disc.invalidate()
     }
 
     private fun fire(ctx: Context, action: Int) {
-        if (!canShowOnLockScreen()) return
+        if (!canShowOnLockScreen()) {
+            lastFire = "blocked"
+            Xp.log(TAG + "fire($action) blocked: ${describe()}")
+            return
+        }
         try {
             if (action == Disc.CAMERA) {
                 launchCamera(ctx)
             } else if (action == Disc.TORCH) {
                 toggleTorch(ctx)
             }
+            Xp.log(TAG + "fire($action) -> $lastFire")
         } catch (t: Throwable) {
+            lastFire = "err:$action"
             Xp.w(TAG + "action $action failed: " + t)
         }
     }
@@ -551,15 +846,14 @@ internal object CornerShortcuts {
     /**
      * Opens the camera the way the lock screen's own shortcut does, without dismissing keyguard.
      *
-     * First tries SystemUI's own lock-screen camera launchers (NotificationPanelViewController,
-     * its mCameraGestureHelper, KeyguardBottomAreaInjector, mKeyguardBottomAreaView). When none
-     * match or one throws, falls back to INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE (when locked and
-     * secure) or INTENT_ACTION_STILL_IMAGE_CAMERA via Context.startActivityAsUser(CURRENT).
+     * Tries mCameraGestureHelper, KeyguardBottomAreaInjector, mKeyguardBottomAreaView, and
+     * NotificationPanelViewController in order. When none match or one throws, falls back to
+     * INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE (when locked and secure) or
+     * INTENT_ACTION_STILL_IMAGE_CAMERA via Context.startActivityAsUser(CURRENT).
      */
     private fun launchCamera(ctx: Context) {
         val panel = panelRef?.get()
         if (panel != null) {
-            if (tryInvokeCamera(panel, "panel")) return
             val helper = runCatching { Xp.getObjectField(panel, "mCameraGestureHelper") }.getOrNull()
             if (helper != null && tryInvokeCamera(helper, "cameraHelper")) return
         }
@@ -567,6 +861,7 @@ internal object CornerShortcuts {
         if (inj != null && tryInvokeCamera(inj, "bottomAreaInjector")) return
         val bv = bottom?.get()
         if (bv != null && tryInvokeCamera(bv, "bottomAreaView")) return
+        if (panel != null && tryInvokeCamera(panel, "panel")) return
 
         val km = ctx.getSystemService(KeyguardManager::class.java)
         val secure = km != null && km.isKeyguardLocked && km.isKeyguardSecure
@@ -584,35 +879,46 @@ internal object CornerShortcuts {
     }
 
     private fun tryInvokeCamera(target: Any, label: String): Boolean {
-        var c: Class<*>? = target.javaClass
-        while (c != null) {
-            for (m in c.declaredMethods) {
-                val n = m.name.lowercase()
-                if (!n.contains("camera")) continue
-                if (!n.contains("launch") && !n.contains("start") && !n.contains("open")) continue
-                if (m.returnType != Void.TYPE && m.returnType != java.lang.Boolean.TYPE) continue
-                val p = m.parameterTypes
-                val args: Array<Any?> = when {
-                    p.isEmpty() -> emptyArray()
-                    p.size == 1 && p[0] == Int::class.javaPrimitiveType ->
-                        arrayOf(CAMERA_LAUNCH_SOURCE_AFFORDANCE)
-                    p.size == 1 && p[0] == String::class.java ->
-                        arrayOf("lockscreen_affordance")
-                    p.size == 2 && p[0] == Boolean::class.javaPrimitiveType &&
-                        p[1] == Int::class.javaPrimitiveType ->
-                        arrayOf(false, CAMERA_LAUNCH_SOURCE_AFFORDANCE)
-                    else -> continue
+        val excluded = arrayOf(
+            "animation", "goingtosleep", "gesture", "callback", "listener",
+            "pending", "intent", "affordance", "preview", "icon", "view", "state"
+        )
+        for (exactOnly in booleanArrayOf(true, false)) {
+            var c: Class<*>? = target.javaClass
+            while (c != null) {
+                for (m in c.declaredMethods) {
+                    if (m.returnType != Void.TYPE) continue
+                    val n = m.name.lowercase()
+                    if (exactOnly) {
+                        if (n != "launchcamera") continue
+                    } else {
+                        if (!n.contains("camera")) continue
+                        if (!n.startsWith("launch") && !n.startsWith("start") && !n.startsWith("open")) continue
+                        if (excluded.any { n.contains(it) }) continue
+                    }
+                    val p = m.parameterTypes
+                    val args: Array<Any?> = when {
+                        p.isEmpty() -> emptyArray()
+                        p.size == 1 && p[0] == Int::class.javaPrimitiveType ->
+                            arrayOf(CAMERA_LAUNCH_SOURCE_AFFORDANCE)
+                        p.size == 1 && p[0] == String::class.java ->
+                            arrayOf("lockscreen_affordance")
+                        p.size == 2 && p[0] == Boolean::class.javaPrimitiveType &&
+                            p[1] == Int::class.javaPrimitiveType ->
+                            arrayOf(false, CAMERA_LAUNCH_SOURCE_AFFORDANCE)
+                        else -> continue
+                    }
+                    try {
+                        m.isAccessible = true
+                        m.invoke(target, *args)
+                        lastFire = "$label.${m.name}/${p.size}"
+                        return true
+                    } catch (t: Throwable) {
+                        Xp.w(TAG + "$label.${m.name}/${p.size} failed: " + t)
+                    }
                 }
-                try {
-                    m.isAccessible = true
-                    m.invoke(target, *args)
-                    lastFire = "$label.${m.name}/${p.size}"
-                    return true
-                } catch (t: Throwable) {
-                    Xp.w(TAG + "$label.${m.name}/${p.size} failed: " + t)
-                }
+                c = c.superclass
             }
-            c = c.superclass
         }
         return false
     }
@@ -635,6 +941,7 @@ internal object CornerShortcuts {
         ensureTorchCallback(cm)
         val id = torchCameraId ?: findTorchCameraId(cm).also { torchCameraId = it }
         if (id == null) {
+            lastFire = "torch:no-flash"
             Xp.w(TAG + "no camera with a flash on this device")
             return
         }
@@ -644,13 +951,21 @@ internal object CornerShortcuts {
                     val next = !torchOn
                     cm.setTorchMode(id, next)
                     lastFire = "torch=$next"
-                }.onFailure { Xp.w(TAG + "torch toggle failed: " + it) }
+                }.onFailure {
+                    lastFire = "torch:err"
+                    Xp.w(TAG + "torch toggle failed: " + it)
+                }
             }, 50L)
             return
         }
-        val next = !torchOn
-        cm.setTorchMode(id, next)
-        lastFire = "torch=$next"
+        runCatching {
+            val next = !torchOn
+            cm.setTorchMode(id, next)
+            lastFire = "torch=$next"
+        }.onFailure {
+            lastFire = "torch:err"
+            Xp.w(TAG + "torch toggle failed: " + it)
+        }
     }
 
     private fun ensureTorchCallback(cm: CameraManager) {
@@ -715,6 +1030,8 @@ internal object CornerShortcuts {
         // Not clickable: a touch that misses both discs has to reach the lock screen under it.
         made.isClickable = false
         made.isFocusable = false
+        made.clipChildren = false
+        made.clipToPadding = false
         host.addView(made, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         Gen.ownView(host, made)
@@ -736,6 +1053,8 @@ internal object CornerShortcuts {
 
     /** Takes the discs off and forgets what was placed, so the next one is placed afresh. */
     private fun clear(host: ViewGroup) {
+        resetTouch()
+        stopSplitAnim()
         drop(host)
         placedLeft = Int.MIN_VALUE
         placedRight = Int.MIN_VALUE
@@ -748,6 +1067,8 @@ internal object CornerShortcuts {
         placedH = Int.MIN_VALUE
         placedInset = Int.MIN_VALUE
         placedVisible = -1
+        squeezeShiftX[0] = 0f
+        squeezeShiftX[1] = 0f
     }
 
     /**
@@ -774,6 +1095,8 @@ internal object CornerShortcuts {
     /** The hot reload's teardown: nothing of ours is left in the tree it inherited. */
     @JvmStatic
     fun retire() {
+        resetTouch()
+        stopSplitAnim()
         val o = overlay
         val host = hostRef?.get()
         val hl = hostLayoutListener
@@ -914,65 +1237,96 @@ internal object CornerShortcuts {
                 "cubicTo" to floatArrayOf(999.68f, 2335.50f, 1005.50f, 2341.32f, 1005.50f, 2348.50f),
                 "close" to floatArrayOf(),
             )
-
-
-            private var torchOn = false
-
-            fun toggleTorch(ctx: Context) {
-                val cm = ctx.getSystemService(Context.CAMERA_SERVICE)
-                    as? android.hardware.camera2.CameraManager ?: return
-                var id: String? = null
-                for (c in cm.cameraIdList) {
-                    val flash = cm.getCameraCharacteristics(c)
-                        .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE)
-                    if (flash != null && flash) {
-                        id = c
-                        break
-                    }
-                }
-                if (id == null) {
-                    Xp.w(TAG + "no camera with a flash on this device")
-                    return
-                }
-                torchOn = !torchOn
-                cm.setTorchMode(id, torchOn)
-            }
         }
 
         private val glyph = GlyphView(context)
         private val element = MaterialElement(context)
         private var action = NONE
+        private var pendingLoader: ClassLoader? = null
+        private var dressedW = 0
+        private var dressedH = 0
+        private var needsDress = false
+        private val round = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                val r = minOf(view.width, view.height) / 2f
+                outline.setRoundRect(0, 0, view.width, view.height, r)
+            }
+        }
 
         init {
             clipChildren = false
+            clipToOutline = true
+            outlineProvider = round
+            outlineAmbientShadowColor = Color.TRANSPARENT
+            outlineSpotShadowColor = Color.TRANSPARENT
+            element.scaleType = ImageView.ScaleType.FIT_XY
+            element.clipToOutline = true
+            element.shape = round
             // The element first, the glyph over it: the glass is drawn on the element and would
             // paint over a glyph underneath, which is how the icon went missing.
             addView(element, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(glyph, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-            // Round at rest, as ShortcutDisc is: the glass draws its rim along this outline.
-            val round = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    val r = minOf(view.width, view.height) / 2f
-                    outline.setRoundRect(0, 0, view.width, view.height, r)
-                }
-            }
-            outlineProvider = round
-            element.shape = round
         }
+
+        fun currentAction(): Int = action
 
         fun setAction(a: Int) {
             action = a
             glyph.setAction(a)
-            isClickable = a != NONE
+            isClickable = false
         }
 
-        /** The module's own material path, the one the islands and the phone's discs go through. */
+        /** Defer dressing until laid out (>1x1) so MiBlur/HyperLight never binds to a 0x0 node. */
         fun dress(cl: ClassLoader?) {
             if (cl == null) return
+            pendingLoader = cl
+            if (width <= 1 || height <= 1 || element.width <= 1 || element.height <= 1) {
+                needsDress = true
+                return
+            }
             try {
                 MiniPlayerRuntime.material(element, cl, false, allowWithoutMiniPlayer = true)
+                element.outlineProvider = round
+                element.clipToOutline = true
+                element.invalidateOutline()
+                invalidateOutline()
+                dressedW = width
+                dressedH = height
+                needsDress = false
+                element.invalidate()
+                glyph.invalidate()
+                invalidate()
             } catch (t: Throwable) {
                 Xp.w(TAG + "material unavailable: " + t)
+            }
+        }
+
+        fun markDressStale() {
+            needsDress = true
+            dressedW = 0
+            dressedH = 0
+            if (width > 1 && height > 1) {
+                pendingLoader?.let { dress(it) }
+            }
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            invalidateOutline()
+            element.invalidateOutline()
+            if (w > 1 && h > 1 && (needsDress || dressedW != w || dressedH != h)) {
+                pendingLoader?.let { dress(it) }
+            }
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            super.onLayout(changed, left, top, right, bottom)
+            val w = right - left
+            val h = bottom - top
+            if (w > 1 && h > 1 && element.width > 1 && element.height > 1 &&
+                (needsDress || dressedW != w || dressedH != h)
+            ) {
+                pendingLoader?.let { dress(it) }
             }
         }
 
@@ -1016,6 +1370,7 @@ internal object CornerShortcuts {
             override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
                 super.onSizeChanged(w, h, oldw, oldh)
                 pathDirty = true
+                invalidate()
             }
 
             private fun rebuildPath(w: Float, h: Float) {

@@ -77,4 +77,27 @@ public class CornerLayoutTest {
         assertEquals(W - MARGIN, right[1].right);
         assertEquals(W / 2 - MARGIN, left[1].right);
     }
+
+    @Test
+    public void splitProgressInterpolatesBetweenFullScreenAndClockHalf() {
+        // Right clock half (sidePos = 0f): left button slides from W/2+margin to margin.
+        CornerLayout.Rect[] fullR = CornerLayout.place(W, H, D, 0f, 0f, 0);
+        CornerLayout.Rect[] midR = CornerLayout.place(W, H, D, 0.5f, 0f, 0);
+        CornerLayout.Rect[] splitR = CornerLayout.place(W, H, D, 1f, 0f, 0);
+        assertEquals(MARGIN, fullR[0].left);
+        assertEquals(W / 4 + MARGIN, midR[0].left);
+        assertEquals(W / 2 + MARGIN, splitR[0].left);
+        assertEquals(W - MARGIN, fullR[1].right);
+        assertEquals(W - MARGIN, splitR[1].right);
+
+        // Left clock half (sidePos = 1f): right button slides from W/2-margin to W-margin.
+        CornerLayout.Rect[] fullL = CornerLayout.place(W, H, D, 0f, 1f, 0);
+        CornerLayout.Rect[] midL = CornerLayout.place(W, H, D, 0.5f, 1f, 0);
+        CornerLayout.Rect[] splitL = CornerLayout.place(W, H, D, 1f, 1f, 0);
+        assertEquals(MARGIN, fullL[0].left);
+        assertEquals(MARGIN, splitL[0].left);
+        assertEquals(W - MARGIN, fullL[1].right);
+        assertEquals(W * 3 / 4 - MARGIN, midL[1].right);
+        assertEquals(W / 2 - MARGIN, splitL[1].right);
+    }
 }

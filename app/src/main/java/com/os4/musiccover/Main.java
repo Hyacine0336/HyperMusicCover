@@ -2657,6 +2657,7 @@ public class Main extends XposedModule {
      */
     static void enterCoverMode(boolean animate) {
         sCoverMode = true;
+        CornerShortcuts.onSceneChanged();
         // The clock's palette follows the picture behind it (PaletteThrottle.retriggerSoon).
         PaletteThrottle.INSTANCE.retriggerSoon(CoverPush.PALETTE_AFTER_PUSH_MS);
         // The cover is the media card's alone: the focus notifications stay out of the stack.
@@ -2718,6 +2719,7 @@ public class Main extends XposedModule {
     private static void exitCoverMode(boolean animate) {
         CoverCardLayer.leaving();
         sCoverMode = false;
+        CornerShortcuts.onSceneChanged();
         PaletteThrottle.INSTANCE.retriggerSoon(CoverPush.PALETTE_AFTER_PUSH_MS);
         ClockGlass.applyGlassBrightness();
         LockIslands.INSTANCE.setCoverMode(false);
@@ -3269,9 +3271,9 @@ public class Main extends XposedModule {
      */
     public static float lyricHalfFloorOnScreen(int sw, int sh) {
         if (sw <= 0 || sh <= 0) return Float.NaN;
-        if (ClockCollapse.padSplit()) {
-            // In Pad split mode the lock screen island and notifications occupy the clock half,
-            // never the lyrics/square-cover half.
+        if (ClockCollapse.padSplit() && !MiniPlayerRuntime.padCornersUseFullWidth()) {
+            // When the media card is up in split mode, notifications and any remaining island
+            // occupy the clock half, never the lyrics/square-cover half.
             return Float.NaN;
         }
         if (coverInIsland()) {

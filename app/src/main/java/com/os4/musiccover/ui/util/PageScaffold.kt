@@ -1,8 +1,11 @@
 package com.os4.musiccover.ui.util
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,11 +17,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import com.os4.musiccover.R
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -202,6 +207,8 @@ private fun PageScaffoldOs3(
                     title = title,
                     color = barColor,
                     scrollBehavior = scrollBehavior,
+                    expandable = !LocalIsWideScreen.current,
+                    centerObstructionStart = LocalTopBarCenterObstructionStart.current(),
                     navigationIcon = { if (onBack != null) PageBackButton(onBack) },
                     actions = { actions() },
                 )
@@ -227,20 +234,51 @@ private fun PageScaffoldOs3(
     dialogs()
 }
 
+/**
+ * Pads the start edge by [overlayStart] inside the layout phase so morphing an overlaid
+ * [GlassNavigationRail] never recomposes page content.
+ */
+fun Modifier.railOverlayStartPadding(overlayStart: () -> Dp): Modifier = layout { measurable, constraints ->
+    val startPx = overlayStart().roundToPx().coerceIn(0, constraints.maxWidth)
+    val placeable = measurable.measure(constraints.offset(horizontal = -startPx))
+    layout(placeable.width + startPx, placeable.height) {
+        placeable.placeRelative(startPx, 0)
+    }
+}
+
 @Composable
 private fun PageList(
     scrollBehavior: ScrollBehavior,
     contentPadding: PaddingValues,
     content: LazyListScope.() -> Unit,
 ) {
-    LazyColumn(
-        overscrollEffect = null,
-        modifier = Modifier
+    val ld = LocalLayoutDirection.current
+    val wide = LocalIsWideScreen.current
+    val overlayStart = LocalRailOverlayStart.current
+    val useGlassRail = LocalUseGlassRail.current
+    BoxWithConstraints(
+        Modifier
             .fillMaxSize()
-            .pageScrollModifiers(showTopAppBar = true, topAppBarScrollBehavior = scrollBehavior),
-        contentPadding = contentPadding,
-        content = content,
-    )
+            .then(if (useGlassRail) Modifier.railOverlayStartPadding(overlayStart) else Modifier),
+    ) {
+        val extraH = if (wide) ((maxWidth - 840.dp) / 2).coerceAtLeast(0.dp) else 0.dp
+        val padded = if (extraH > 0.dp) {
+            PaddingValues(
+                start = contentPadding.calculateStartPadding(ld) + extraH,
+                end = contentPadding.calculateEndPadding(ld) + extraH,
+                top = contentPadding.calculateTopPadding(),
+                bottom = contentPadding.calculateBottomPadding(),
+            )
+        } else contentPadding
+        LazyColumn(
+            overscrollEffect = null,
+            modifier = Modifier
+                .fillMaxSize()
+                .pageScrollModifiers(showTopAppBar = true, topAppBarScrollBehavior = scrollBehavior),
+            contentPadding = padded,
+            content = content,
+        )
+    }
 }
 
 /**
@@ -291,6 +329,11 @@ fun GlassPageBar(
     // and the scene produced a near miss every time - a different band curve, a different
     // underlay material, a hole under the band's translucent tail - so this takes the library's
     // own path and keeps the two ends of the comparison identical.
+    val overlayStart = LocalRailOverlayStart.current
+    val useGlassRail = LocalUseGlassRail.current
+    val chromeTitleAlpha = LocalTopBarTitleAlpha.current
+    val centerObstructionStart = LocalTopBarCenterObstructionStart.current()
+    val wide = LocalIsWideScreen.current
     GlassTopAppBar(
         title = title,
         scrollBehavior = scrollBehavior,
@@ -303,9 +346,11 @@ fun GlassPageBar(
             light = GlassEdgeStrokes.MiddleLight,
             dark = GlassEdgeStrokes.MiddleDark,
         ),
-        expandable = expandable,
+        expandable = expandable && !wide,
         defaultWindowInsetsPadding = defaultWindowInsetsPadding,
-        titleAlpha = titleAlpha,
+        contentModifier = if (useGlassRail) Modifier.railOverlayStartPadding(overlayStart) else Modifier,
+        titleAlpha = { titleAlpha() * chromeTitleAlpha() },
+        centerObstructionStart = centerObstructionStart,
         navigationIcon = { if (onBack != null) PageBackButtonOs4(onBack) },
         actions = actions,
     )

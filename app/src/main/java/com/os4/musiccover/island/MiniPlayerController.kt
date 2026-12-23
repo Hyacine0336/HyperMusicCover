@@ -139,7 +139,7 @@ internal class MiniPlayerController(
             if (bottomAnchor != null && !inHost(bottomAnchor)) {
                 MiniPlayerRuntime.onShortcutsDetached(host)
             }
-            val nowSplit = ClockCollapse.padSplit()
+            val nowSplit = padIslandSplit()
             val nowSide = if (nowSplit) ClockCollapse.padSidePos() else 0f
             if (nowSplit != lastPadSplit || nowSide != lastPadSidePos) {
                 lastPadSplit = nowSplit
@@ -1887,7 +1887,14 @@ internal class MiniPlayerController(
 
         override fun artBridged() = artBridged
 
-        override fun onFrame(morph: MiniCardMorph, progress: Float) = groupMotion.groupFrame(morph)
+        override fun onFrame(morph: MiniCardMorph, progress: Float) {
+            groupMotion.groupFrame(morph)
+            if (padMode && flightState.noteMorphKey.let { it == null || it == MUSIC_ISLAND } &&
+                ClockCollapse.padSplit() && !ClockCollapse.exiting()
+            ) {
+                CornerShortcuts.onLiveSplitProgress(progress)
+            }
+        }
 
         override fun onSettled(morph: MiniCardMorph, toNative: Boolean, completed: Boolean) {
             if (this@MiniPlayerController.morph !== morph) return
@@ -1903,6 +1910,7 @@ internal class MiniPlayerController(
             groupMotion.endGroup(toNative)
             position()
             updateVisibility()
+            if (padMode) notifyCornerSplitIfChanged(force = true)
         }
     }
 
@@ -1946,6 +1954,7 @@ internal class MiniPlayerController(
             morphScene = scene
             // A flight turned round holds its home again, or frees it.
             if (flightState.noteMorphKey == MUSIC_ISLAND) noteMorphMotion.setFlightOut(toNative)
+            if (padMode) notifyCornerSplitIfChanged(force = true)
             return true
         }
         // The music exchanged into the cover with the island out, or out of it for an island
@@ -2021,6 +2030,13 @@ internal class MiniPlayerController(
      * pill's rest box - the music is in its card now, so neither is drawn where it will be.
      */
     fun musicIslandHomeOnScreen(): FloatArray? {
+        if (padMode && smallKey != MUSIC_ISLAND) {
+            val rest = pillRest(small = smallKey != null, splitOverride = false)
+            if (rest != null) {
+                val hostLoc = IntArray(2).also(host::getLocationOnScreen)
+                return floatArrayOf(hostLoc[0] + rest.centerX, hostLoc[1] + rest.centerY)
+            }
+        }
         val box = if (smallKey == MUSIC_ISLAND && smallIsland != null) smallBoxOnScreen()
             else player?.restBoxOnScreen() ?: return null
         return floatArrayOf(box.cx(), box.cy())
@@ -2176,6 +2192,7 @@ internal class MiniPlayerController(
             updateVisibility()
             return MiniPlayerRuntime.refused("drag", "no geometry")
         }
+        if (padMode) notifyCornerSplitIfChanged(force = true)
         return true
     } finally { android.os.Trace.endSection() } }
 
@@ -2195,6 +2212,7 @@ internal class MiniPlayerController(
             if (toNative) MiniPlayerRuntime.chooseNative(token) else MiniPlayerRuntime.chooseMini(token)
         }
         morph?.release(toNative, velocity)
+        if (padMode) notifyCornerSplitIfChanged(force = true)
         if (backIntoScene) {
             // Back into the cover or the lyrics the moment the lift says it is going up - not
             // once the card has landed: the clock, the wallpaper and the artwork start with the
@@ -2915,14 +2933,80 @@ internal class MiniPlayerController(
         }
     }
 
-    fun pillRest(small: Boolean): PillRest? {
+    private fun activeMusicMorph(): MiniCardMorph? = when {
+        morph != null && (flightState.noteMorphKey == null || flightState.noteMorphKey == MUSIC_ISLAND) -> morph
+        else -> cardExchange.exchange?.movers?.get(MUSIC_ISLAND)?.morph
+    }
+
+    private fun musicMorphing(): Boolean =
+        groupMotion.group != null ||
+            groupMotion.musicComingDown ||
+            flightState.noteMorphKey == MUSIC_ISLAND ||
+            (morph != null && flightState.noteMorphKey == null) ||
+            cardExchange.exchange?.has(MUSIC_ISLAND) == true
+
+    /**
+     * Whether the Pad landscape island row should sit in the split clock/notifications half.
+     * Whenever music is collapsed into the island or actively morphing to/from it, the island
+     * targets screen bottom-center (0.5W) instead of the half-screen center.
+     */
+    private fun padIslandSplit(): Boolean {
+        if (!ClockCollapse.padSplit() || ClockCollapse.exiting()) return false
+        if (musicMorphing()) return false
+        if (!config.getBoolean(MiniPlayerConfig.ENABLED)) return true
+        val music = controller?.takeIf(sessionSource::isUsable)
+        val musicCarded = music != null && Main.miniPlayerMediaCardPresent() &&
+            (MiniPlayerRuntime.nativeRequested(music.sessionToken) ||
+                (coverOwnsCard() && Main.coverModeOn()))
+        if (music != null && Main.miniPlayerMediaCardPresent() && !musicCarded) return false
+        return true
+    }
+
+    private var lastCornerFullWidth: Boolean? = null
+
+    private fun notifyCornerSplitIfChanged(force: Boolean = false) {
+        val want = padCornersWantFullWidth()
+        if (force || want != lastCornerFullWidth) {
+            lastCornerFullWidth = want
+            CornerShortcuts.onSplitStateChanged()
+        }
+    }
+
+    internal fun padCornerSplitProgress(): Float? {
+        if (!padMode || !config.getBoolean(MiniPlayerConfig.ENABLED)) return null
+        val m = activeMusicMorph() ?: return null
+        return m.progress.coerceIn(0f, 1f)
+    }
+
+    /**
+     * Whether Pad corner shortcuts should glide out to full-display corners because music is in
+     * (or morphing to/from) the bottom-center lock screen island.
+     */
+    internal fun padCornersWantFullWidth(): Boolean {
+        if (!config.getBoolean(MiniPlayerConfig.ENABLED)) return false
+        val m = activeMusicMorph()
+        if (m != null) {
+            return m.progress < 0.5f
+        }
+        if (groupMotion.musicComingDown) return true
+        if (coverOwnsCard()) return false
+        val music = controller?.takeIf(sessionSource::isUsable) ?: return false
+        if (!Main.miniPlayerMediaCardPresent()) return false
+        return !MiniPlayerRuntime.nativeRequested(music.sessionToken)
+    }
+
+    fun pillRest(small: Boolean, splitOverride: Boolean? = null): PillRest? {
         if (host.width <= 0 || host.height <= 0) return null
         val config = this.config
         val requestedWidth = dp(config.getDouble(MiniPlayerConfig.WIDTH).toFloat())
         val height = dp(MiniPlayerConfig.visibleHeightDp(config.toString()))
         val beside = small && !stackedStyle()
         if (padMode) {
-            return padPillRest(requestedWidth, height, beside, config.optBoolean(MiniPlayerConfig.ADAPTIVE_WIDTH))
+            return padPillRest(
+                requestedWidth, height, beside,
+                config.optBoolean(MiniPlayerConfig.ADAPTIVE_WIDTH),
+                splitOverride,
+            )
         }
         // Where the buttons are laid out, not where they are drawn: whatever moves them on top
         // of their layout (the swipe, the doze) reaches the pill through followShortcuts.
@@ -2964,27 +3048,40 @@ internal class MiniPlayerController(
      * Always aligned to [CornerLayout.rowCenterY] and cleared of active corner shortcuts, without
      * stretching full-width across the tablet.
      */
-    private fun padPillRest(requestedWidth: Int, height: Int, beside: Boolean, adaptiveWidth: Boolean): PillRest {
+    private fun padPillRest(
+        requestedWidth: Int,
+        height: Int,
+        beside: Boolean,
+        adaptiveWidth: Boolean,
+        splitOverride: Boolean? = null,
+    ): PillRest {
         val d = density()
         val padLand = PadLayout.isPadLandscape(host.width, host.height, d)
-        val split = padLand && ClockCollapse.padSplit()
-        val sidePos = if (split) ClockCollapse.padSidePos() else 0f
+        val splitK = when {
+            splitOverride != null -> if (splitOverride) 1f else 0f
+            !padLand || !ClockCollapse.padSplit() || ClockCollapse.exiting() -> 0f
+            else -> activeMusicMorph()?.progress?.coerceIn(0f, 1f)
+                ?: if (padIslandSplit()) 1f else 0f
+        }
+        val split = splitK > 0.5f
+        val sidePos = if (splitK > 0.001f) ClockCollapse.padSidePos() else 0f
         val bottomInset = ClockCollapse.safeBottomInset(host).toInt()
-        val centerX = if (split) host.width * (0.75f - 0.5f * sidePos) else host.width / 2f
+        val centerX = host.width * (0.5f + splitK * (0.25f - 0.5f * sidePos))
         val centerY = CornerLayout.rowCenterY(host.height, d, bottomInset).toFloat()
             .coerceAtMost(host.height - dp(12f) - height / 2f)
             .coerceAtLeast(height / 2f)
         val wantLeft = Settings.CORNER_LEFT.get() != 0
         val wantRight = Settings.CORNER_RIGHT.get() != 0
-        val rects = CornerLayout.place(host.width, host.height, d, split, sidePos, bottomInset)
+        val rects = CornerLayout.place(host.width, host.height, d, splitK, sidePos, bottomInset)
         val leftCx = if (wantLeft && rects.size >= 2) rects[0].centerX() else null
         val rightCx = if (wantRight && rects.size >= 2) rects[1].centerX() else null
         val discPx = maxOf(height.toFloat(), dp(CornerLayout.BUTTON_DP).toFloat())
         val gap = dp(MiniPlayerGeometry.DISC_GAP_DP)
+        val capRatio = if (adaptiveWidth) (0.55f - 0.10f * splitK) else (0.64f - 0.19f * splitK)
         val cap = if (adaptiveWidth) {
-            min(dp(400f), (host.width * if (split) 0.45f else 0.55f).toInt())
+            min(dp(400f), (host.width * capRatio).toInt())
         } else {
-            min(requestedWidth, (host.width * if (split) 0.45f else 0.64f).toInt())
+            min(requestedWidth, (host.width * capRatio).toInt())
         }
         val baseWidth = MiniPlayerGeometry.widthPx(cap, host.width, centerX, dp(12f))
         val width = MiniPlayerGeometry.clearOfDiscsPx(

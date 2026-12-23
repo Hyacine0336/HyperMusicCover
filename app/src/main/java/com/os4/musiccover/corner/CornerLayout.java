@@ -97,19 +97,32 @@ public final class CornerLayout {
      */
     public static Rect[] place(int screenW, int screenH, float density,
                                boolean split, float sidePos, int bottomInset) {
+        return place(screenW, screenH, density, split ? 1f : 0f, sidePos, bottomInset);
+    }
+
+    /**
+     * The two buttons with continuous split progress and side-swap position plus bottom safe-area
+     * inset handling.
+     *
+     * @param splitProgress {@code 0f} at full-display corners, {@code 1f} inside the split clock
+     *                      half.
+     * @param sidePos       {@code 0f} when the clock/notifications occupy the right half,
+     *                      {@code 1f} when they occupy the left half.
+     */
+    public static Rect[] place(int screenW, int screenH, float density,
+                               float splitProgress, float sidePos, int bottomInset) {
         if (screenW <= 0 || screenH <= 0 || !Float.isFinite(density) || density <= 0f) {
             return new Rect[0];
         }
         int size = Math.round(BUTTON_DP * density);
         int margin = Math.round(MARGIN_DP * density);
-        int leftEdge = 0;
-        int rightEdge = screenW;
-        if (split) {
-            int halfW = screenW / 2;
-            float p = Float.isFinite(sidePos) ? Math.max(0f, Math.min(1f, sidePos)) : 0f;
-            leftEdge = Math.round(halfW * (1f - p));
-            rightEdge = leftEdge + halfW;
-        }
+        float k = Float.isFinite(splitProgress) ? Math.max(0f, Math.min(1f, splitProgress)) : 0f;
+        float p = Float.isFinite(sidePos) ? Math.max(0f, Math.min(1f, sidePos)) : 0f;
+        float halfW = screenW * 0.5f;
+        float splitLeft = halfW * (1f - p);
+        float splitRight = splitLeft + halfW;
+        int leftEdge = Math.round(splitLeft * k);
+        int rightEdge = Math.round(screenW + (splitRight - screenW) * k);
         int bottom = screenH - bottomMarginPx(density, bottomInset);
         int top = bottom - size;
         return new Rect[]{

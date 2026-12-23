@@ -3,6 +3,7 @@ package com.os4.musiccover;
 import com.os4.musiccover.card.CardTouch;
 import com.os4.musiccover.card.MediaCard;
 import com.os4.musiccover.clock.ClockCollapse;
+import com.os4.musiccover.island.CornerShortcuts;
 import com.os4.musiccover.island.MiniPlayerRuntime;
 import java.util.List;
 import com.os4.musiccover.immersive.ImmersiveHost;
@@ -970,6 +971,18 @@ public final class LockTaps {
                             // keeps double-tap-to-sleep. A pair that begins there has its
                             // second tap dropped above, so that one does not sleep.
                             feedOemDoubleTap(ev);
+                            return Boolean.TRUE;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    // Pad lock-screen corner shortcuts sit inside keyguard_root_view below the
+                    // shade window's touch interceptor, so taps on them are routed here directly
+                    // (without feeding OEM double-tap-to-sleep so rapid torch taps do not sleep).
+                    try {
+                        if (CornerShortcuts.routeTouch(ev)) {
+                            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                                cancelPendingTap("gesture began on corner shortcut");
+                            }
                             return Boolean.TRUE;
                         }
                     } catch (Throwable ignored) {

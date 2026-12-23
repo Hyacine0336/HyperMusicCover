@@ -43,9 +43,13 @@ import androidx.compose.ui.unit.dp
 import com.os4.musiccover.R
 import com.os4.musiccover.ui.util.BlurredBar
 import com.os4.musiccover.ui.util.GlassPageBar
+import com.os4.musiccover.ui.util.LocalIsWideScreen
 import com.os4.musiccover.ui.util.LocalOs4Ui
 import com.os4.musiccover.ui.util.LocalPageBackdrop
+import com.os4.musiccover.ui.util.LocalRailOverlayStart
+import com.os4.musiccover.ui.util.LocalUseGlassRail
 import com.os4.musiccover.ui.util.PageBackButton
+import com.os4.musiccover.ui.util.railOverlayStartPadding
 import com.os4.musiccover.ui.util.pageScrollModifiers
 import com.os4.musiccover.ui.util.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
@@ -88,6 +92,7 @@ fun LicensePageContent(
                         title = stringResource(R.string.third_party_licenses_title),
                         color = barColor,
                         scrollBehavior = topAppBarScrollBehavior,
+                        expandable = !LocalIsWideScreen.current,
                         // Shared with every other page that has a back arrow. This page keeps its
                         // own Scaffold rather than using PageScaffold: its list is inset by the
                         // display cutout on top of the window insets the frame already applies,
@@ -146,6 +151,13 @@ fun LicensePageContent(
                     state = lazyListState,
                     modifier = Modifier
                         .fillMaxSize()
+                        .then(
+                            if (LocalUseGlassRail.current) {
+                                Modifier.railOverlayStartPadding(LocalRailOverlayStart.current)
+                            } else {
+                                Modifier
+                            },
+                        )
                         .pageScrollModifiers(
                             showTopAppBar = true,
                             topAppBarScrollBehavior = topAppBarScrollBehavior,

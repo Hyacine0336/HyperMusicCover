@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalScrollBarApi::class)
+
 /*
  * Adapted from HyperNavBar (https://github.com/HyperNavBar/HyperNavBar),
  * licensed under the Apache License, Version 2.0.
@@ -23,19 +25,21 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -49,6 +53,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -60,14 +65,13 @@ import androidx.compose.ui.unit.sp
 import com.os4.musiccover.BuildConfig
 import com.os4.musiccover.R
 import com.os4.musiccover.ui.component.effect.BgEffectBackground
+import androidx.compose.foundation.background
 import com.os4.musiccover.ui.util.BlurredBar
 import com.os4.musiccover.ui.util.GlassPageBar
 import com.os4.musiccover.ui.util.PageBackButton
 import com.os4.musiccover.ui.util.LocalOs4Ui
 import com.os4.musiccover.ui.util.LocalPageBackdrop
-import com.os4.musiccover.ui.util.LocalRailOverlayStart
-import com.os4.musiccover.ui.util.LocalUseGlassRail
-import com.os4.musiccover.ui.util.railOverlayStartPadding
+import com.os4.musiccover.ui.util.appPageTopBarInsets
 import com.os4.musiccover.ui.util.ColorBlendToken
 import com.os4.musiccover.ui.util.isInDarkTheme
 import com.os4.musiccover.ui.util.openQqGroup
@@ -81,6 +85,9 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.VerticalScrollBar
+import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
+import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurDefaults
@@ -108,6 +115,9 @@ fun AboutPageContent(
     val update = rememberUpdateController(isCurrent)
     val topAppBarScrollBehavior = MiuixScrollBehavior()
     val lazyListState = rememberLazyListState()
+    val contentUnderTopBar by remember(lazyListState) {
+        computedStateOf { lazyListState.canScrollBackward }
+    }
 
     val scrollProgress by remember {
         derivedStateOf {
@@ -150,7 +160,7 @@ fun AboutPageContent(
                         scrollBehavior = topAppBarScrollBehavior,
                         onBack = onBack,
                         expandable = false,
-                        defaultWindowInsetsPadding = false,
+                        isContentScrolled = contentUnderTopBar,
                         titleAlpha = {
                             ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
                         },
@@ -167,8 +177,11 @@ fun AboutPageContent(
                     BlurredBar(backdrop, blurActive) {
                         SmallTopAppBar(
                             title = stringResource(R.string.about),
+                            modifier = Modifier
+                                .background(barColor)
+                                .appPageTopBarInsets(),
                             scrollBehavior = topAppBarScrollBehavior,
-                            color = barColor,
+                            color = Color.Transparent,
                             titleColor = titleColor,
                             navigationIcon = { PageBackButton(onBack) },
                             defaultWindowInsetsPadding = false,
@@ -229,20 +242,14 @@ private fun AboutContent(
     var contrast by remember { mutableFloatStateOf(1f) }
     var saturation by remember { mutableFloatStateOf(1f) }
 
+    val layoutDirection = LocalLayoutDirection.current
     val scrollPadding = pageContentPadding(
-        padding,
-        padding,
-        false,
-        extraStart = WindowInsets.displayCutout.asPaddingValues().calculateLeftPadding(LayoutDirection.Ltr),
-        extraEnd = WindowInsets.displayCutout.asPaddingValues().calculateRightPadding(LayoutDirection.Ltr),
+        innerPadding = padding,
+        extraBottom = pageEndGap,
     )
     val logoPadding = pageContentPadding(
-        padding,
-        padding,
-        false,
+        innerPadding = padding,
         extraTop = 40.dp,
-        extraStart = WindowInsets.displayCutout.asPaddingValues().calculateLeftPadding(LayoutDirection.Ltr),
-        extraEnd = WindowInsets.displayCutout.asPaddingValues().calculateRightPadding(LayoutDirection.Ltr),
     )
 
     val isInDark = isInDarkTheme()
@@ -287,22 +294,20 @@ private fun AboutContent(
     ) {
 
         // Scrollable content
-        val useGlassRail = LocalUseGlassRail.current
-        val overlayStart = LocalRailOverlayStart.current
         LazyColumn(
             overscrollEffect = null,
             state = lazyListState,
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (useGlassRail) Modifier.railOverlayStartPadding(overlayStart) else Modifier)
                 .pageScrollModifiers(
                     showTopAppBar = true,
                     topAppBarScrollBehavior = topAppBarScrollBehavior,
                 ),
             contentPadding = PaddingValues(
                 top = scrollPadding.calculateTopPadding(),
-                start = scrollPadding.calculateLeftPadding(LayoutDirection.Ltr),
-                end = scrollPadding.calculateRightPadding(LayoutDirection.Ltr),
+                start = scrollPadding.calculateStartPadding(layoutDirection),
+                end = scrollPadding.calculateEndPadding(layoutDirection),
+                bottom = scrollPadding.calculateBottomPadding(),
             ),
         ) {
             item(key = "logoSpacer") {
@@ -488,11 +493,10 @@ private fun AboutContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (useGlassRail) Modifier.railOverlayStartPadding(overlayStart) else Modifier)
                 .padding(
                     top = logoPadding.calculateTopPadding() + 52.dp,
-                    start = logoPadding.calculateLeftPadding(LayoutDirection.Ltr),
-                    end = logoPadding.calculateRightPadding(LayoutDirection.Ltr),
+                    start = logoPadding.calculateStartPadding(layoutDirection),
+                    end = logoPadding.calculateEndPadding(layoutDirection),
                 )
                 .onSizeChanged { size ->
                     // The spacer in the list reserves this height, so every write is a re-layout

@@ -66,7 +66,9 @@ part of the whole without being relicensed.
   The background effect, the drag animation, the interactive highlight and the
   liquid-glass pieces (the lens, the inner shadow, the vibrancy and the combined
   backdrop) come from that project's example app, as do the pager navigation
-  spring's stiffness and damping. Those files carry its copyright line.
+  spring's stiffness and damping. Those files carry its copyright line. The
+  adaptive wide-screen shell (AdaptiveUtils, AppPageInsets, TopLayer, and the
+  navigation rail layout) is also adapted from that example app.
 
   AndroidLiquidGlass (https://github.com/Kyant0/AndroidLiquidGlass)
   The lens, the inner shadow, the vibrancy and the combined backdrop behind the

@@ -270,6 +270,7 @@
     <string name="features_cover_title">锁屏音乐封面</string>
     <string name="features_cover_summary">封面、时钟、媒体卡片</string>
     <string name="features_shade_title">通控中心（实验性功能）</string>
+    <string name="rail_shade_title">通控中心</string>
     <string name="features_shade_summary">动态流光</string>
     <string name="features_mini_title">锁屏超级岛</string>
     <string name="features_mini_summary">音乐、通知与导航</string>

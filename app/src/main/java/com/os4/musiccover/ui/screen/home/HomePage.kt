@@ -61,6 +61,7 @@ import com.os4.musiccover.ui.component.DropdownItem
 import com.os4.musiccover.ui.component.MenuPopupDefaults
 import com.os4.musiccover.ui.nav.Route
 import com.os4.musiccover.ui.util.PageScaffold
+import com.os4.musiccover.ui.util.TopLayer
 import com.os4.musiccover.ui.util.isInDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -207,12 +208,14 @@ fun HomePageView(
         },
         dialogs = {
             if (LocalOs4Ui.current) {
-                // A full-size Box: GlassIconDropdownMenu is a BoxScope overlay that lays out at
-                // the size of its parent, and the bar's actions slot is one icon wide.
-                Box(Modifier.fillMaxSize()) {
+                val pageBackdrop = LocalPageBackdrop.current
+                // Lifted above any overlaid GlassNavigationRail via TopLayerHost while keeping
+                // the page backdrop captured inside PageScaffold's composition scope.
+                TopLayer {
                     RestartMenuGlass(
                         show = restartMenuOpen,
                         anchor = restartAnchor,
+                        backdrop = pageBackdrop,
                         onDismiss = { restartMenuOpen = false },
                     )
                 }
@@ -702,6 +705,7 @@ private fun RestartMenuGlassTrigger(anchor: GlassPopupAnchor, onOpen: () -> Unit
 private fun BoxScope.RestartMenuGlass(
     show: Boolean,
     anchor: GlassPopupAnchor,
+    backdrop: top.yukonga.miuix.kmp.blur.Backdrop? = LocalPageBackdrop.current,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -726,7 +730,7 @@ private fun BoxScope.RestartMenuGlass(
         // (miuix's idle-capture optimization), so with the list at the top it holds nothing and
         // the panel drew as bare rim and shadow (#159). The dialogs slot is outside the recorded
         // body, so this samples the page and not the menu itself.
-        backdrop = LocalPageBackdrop.current,
+        backdrop = backdrop,
         entries = listOf(
             MiuixDropdownEntry(
                 entries.map { entry ->

@@ -1,7 +1,10 @@
+// Copyright 2025-2026, compose-miuix-ui contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Adapted from compose-miuix-ui/miuix example `AppContent.kt` (`MainPagerState`).
+
 package com.os4.musiccover.ui.nav
 
-import androidx.compose.animation.core.animate
-import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
@@ -12,11 +15,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.os4.musiccover.ui.component.PagerNavigationSpringSpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.utils.springAnimateToPage
 
 @Stable
 internal class MainPagerController(
@@ -41,24 +44,7 @@ internal class MainPagerController(
                 if (snapTransitions) {
                     pagerState.scrollToPage(targetIndex)
                 } else {
-                    pagerState.scroll(MutatePriority.UserInput) {
-                        val layoutInfo = pagerState.layoutInfo
-                        val pageSize = layoutInfo.pageSize + layoutInfo.pageSpacing
-                        val currentDistanceInPages =
-                            targetIndex - pagerState.currentPage - pagerState.currentPageOffsetFraction
-                        val scrollPixels = currentDistanceInPages * pageSize
-                        var previousValue = 0f
-                        animate(
-                            initialValue = 0f,
-                            targetValue = scrollPixels,
-                            animationSpec = PagerNavigationSpringSpec,
-                        ) { currentValue, _ ->
-                            previousValue += scrollBy(currentValue - previousValue)
-                        }
-                    }
-                    if (pagerState.currentPage != targetIndex) {
-                        pagerState.scrollToPage(targetIndex)
-                    }
+                    pagerState.springAnimateToPage(targetIndex)
                 }
             } finally {
                 if (navJob == myJob) {

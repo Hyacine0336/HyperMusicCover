@@ -12,6 +12,7 @@ import android.app.Activity
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
@@ -81,7 +82,10 @@ fun AppTheme(
                         // into a state list nobody rendered, so the button that opened them
                         // looked dead. One host at the root also keeps every popup above the
                         // bottom bar.
-                        Scaffold(contentWindowInsets = WindowInsets(0)) { content() }
+                        Scaffold(
+                            containerColor = Color.Transparent,
+                            contentWindowInsets = WindowInsets(0),
+                        ) { content() }
                     }
                 } else {
                     content()

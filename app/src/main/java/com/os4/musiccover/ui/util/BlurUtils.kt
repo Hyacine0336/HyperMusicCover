@@ -12,13 +12,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.ReadOnlyComposable
@@ -170,8 +170,8 @@ fun Modifier.pageScrollModifiers(
 @Composable
 fun pageContentWindowInsets(): WindowInsets =
     WindowInsets.systemBars
-        .add(WindowInsets.displayCutout)
-        .add(WindowInsets.captionBar)
+        .union(WindowInsets.displayCutout)
+        .union(WindowInsets.captionBar)
         .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
 
 @Composable
@@ -199,18 +199,6 @@ fun pageContentPadding(
             end = extraEnd,
             bottom = bottomPadding,
         )
-    }
-}
-
-@Composable
-fun shouldShowSplitPane(): Boolean {
-    val windowInfo = LocalWindowInfo.current
-    val density = LocalDensity.current
-    return with(density) {
-        val widthDp = windowInfo.containerSize.width.toDp()
-        val heightDp = windowInfo.containerSize.height.toDp()
-        val ratio = heightDp / widthDp
-        widthDp >= 840.dp || (widthDp >= 600.dp && ratio < 1.2f)
     }
 }
 

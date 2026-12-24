@@ -21,49 +21,36 @@ import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.WindowInsets
+import kotlin.math.abs
 import com.os4.musiccover.ui.component.PagerNavigationSpringSpec
 import com.os4.musiccover.ui.component.liquid.IosLiquidGlassNavigationBar
 import com.os4.musiccover.ui.nav.AppNavHost
@@ -74,6 +61,7 @@ import com.os4.musiccover.updater.UpdateCheck
 import com.os4.musiccover.ui.screen.home.HomePageView
 import com.os4.musiccover.ui.screen.settings.SettingsPageView
 import com.os4.musiccover.ui.theme.AppTheme
+import com.os4.musiccover.ui.util.LocalAppPageInsets
 import com.os4.musiccover.ui.util.LocalIsWideScreen
 import com.os4.musiccover.ui.util.LocalOs4Ui
 import com.os4.musiccover.ui.util.LocalPageBackdrop
@@ -522,29 +510,19 @@ internal fun MainScreen(
     }
 
     val surfaceColor = MiuixTheme.colorScheme.surface
-    // OS4 records this whether the blur switch is on or not: the glass bars have nothing to
-    // sample otherwise, and the switch only governs the OS3 chrome. OS3 keeps the old gate,
-    // where recording with blur off was a second render nobody read.
     val os4 = LocalOs4Ui.current
-    val backdropActive = isBlurEnabled || os4
-    // rc06 dropped rememberLayerBackdrop's onDraw; a solid fill before the content is now
-    // backgroundColor, which records the same drawRect(surface) + drawContent in one pass.
-    val backdrop = rememberLayerBackdrop(backgroundColor = surfaceColor)
+    val isWideScreen = LocalIsWideScreen.current
+    // Record a layer backdrop only when the bottom bar needs to sample it (compact screens).
+    // On wide screens the persistent rail lives in AppNavHost with its own single backdrop.
+    val backdropActive = !isWideScreen && (isBlurEnabled || os4)
+    val backdrop = if (backdropActive) rememberLayerBackdrop(backgroundColor = surfaceColor) else null
     val navBarMode = if (!isFloatingNavbar) 0 else if (!isLiquidGlass) 1 else 2
 
-    // Back goes to the first page before it leaves the app, the way KernelSU's does: enabled
-    // only off the first page, so on the first one the system handles it as usual. Going through
-    // animateToPage rather than the pager directly means back and tapping the tab are the same
-    // action, down to the refresh the pages do when they come to the front.
-    //
-    // Off while a route sits over the pager: that route owns back, and this handler is still
-    // composed underneath it.
     BackHandler(enabled = backEnabled && selectedIndex != 0) { mainPager.animateToPage(0) }
 
-    // On wide screens, AppNavHost renders the persistent Miuix NavigationRail / GlassNavigationRail.
-    val isWideScreen = LocalIsWideScreen.current
-
     Scaffold(
+        containerColor = if (isWideScreen) Color.Transparent else surfaceColor,
+        contentWindowInsets = WindowInsets(0),
         bottomBar = {
             if (!isWideScreen) {
                 BottomNavigationBar(
@@ -564,43 +542,66 @@ internal fun MainScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                // Gated on the setting, not just on the bar that samples it. Recording a layer
-                // is a second render of everything inside it, and with blur off nothing was
-                // reading this one - the bar had already switched to its opaque colour.
-                .then(if (backdropActive) Modifier.layerBackdrop(backdrop) else Modifier)
-                .background(surfaceColor)
+                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                .then(if (!isWideScreen) Modifier.background(surfaceColor) else Modifier)
         ) {
-            // The fallback page for anything drawn inside the pager that records no backdrop
-            // of its own (the pages under PageScaffold provide their own): its dialogs still
-            // get something to sample, and the root popup host lives outside this recording,
-            // so a dialog never samples itself.
             CompositionLocalProvider(
                 LocalPageBackdrop provides backdrop.takeIf { backdropActive },
             ) {
+                val flingBehavior = PagerDefaults.flingBehavior(
+                    state = pagerState,
+                    snapAnimationSpec = PagerNavigationSpringSpec,
+                )
                 HorizontalPager(
                     state = pagerState,
                     beyondViewportPageCount = 1,
                     overscrollEffect = null,
+                    flingBehavior = flingBehavior,
                     modifier = Modifier.fillMaxSize(),
                 ) { page ->
-                    when (page) {
-                        0 -> HomePageView(
-                            isBlurEnabled = isBlurEnabled,
-                            isCurrent = isHomeCurrent,
-                            resumeKey = resumeKey,
-                            extraBottomPadding = navBarHeight,
-                            onNavigate = onNavigate,
-                        )
+                    val hidden = remember(pagerState, page) {
+                        computedStateOf {
+                            abs(page - pagerState.currentPage - pagerState.currentPageOffsetFraction) >= 1f
+                        }
+                    }
+                    val insets = LocalAppPageInsets.current
+                    val pageInsets = remember(insets, hidden) { insets.whenHidden { hidden.value } }
+                    val frozenConstraints = remember(hidden) { Modifier.keepConstraintsWhile { hidden.value } }
+                    CompositionLocalProvider(LocalAppPageInsets provides pageInsets) {
+                        Box(modifier = frozenConstraints) {
+                            when (page) {
+                                0 -> HomePageView(
+                                    isBlurEnabled = isBlurEnabled,
+                                    isCurrent = isHomeCurrent,
+                                    resumeKey = resumeKey,
+                                    extraBottomPadding = navBarHeight,
+                                    onNavigate = onNavigate,
+                                )
 
-                        1 -> SettingsPageView(
-                            isBlurEnabled = isBlurEnabled,
-                            extraBottomPadding = navBarHeight,
-                            onShowWelcome = onShowWelcome,
-                            onNavigate = onNavigate,
-                        )
+                                1 -> SettingsPageView(
+                                    isBlurEnabled = isBlurEnabled,
+                                    extraBottomPadding = navBarHeight,
+                                    onShowWelcome = onShowWelcome,
+                                    onNavigate = onNavigate,
+                                )
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+/** Measures with the last constraints seen while [frozen] was false. */
+private fun Modifier.keepConstraintsWhile(frozen: () -> Boolean): Modifier {
+    var last: Constraints? = null
+    return layout { measurable, constraints ->
+        val held = last
+        val used = if (held != null && frozen()) held else constraints.also { last = it }
+        val placeable = measurable.measure(used)
+        layout(constraints.constrainWidth(placeable.width), constraints.constrainHeight(placeable.height)) {
+            placeable.place(0, 0)
         }
     }
 }

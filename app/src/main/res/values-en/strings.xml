@@ -261,6 +261,7 @@
     <string name="features_cover_title">Lockscreen music cover</string>
     <string name="features_cover_summary">Cover, clock, media card</string>
     <string name="features_shade_title">Shade and control centre (experimental)</string>
+    <string name="rail_shade_title">Control centre</string>
     <string name="features_shade_summary">Flowing light</string>
     <string name="features_mini_title">Lock screen super island</string>
     <string name="features_mini_summary">Music, notifications and navigation</string>

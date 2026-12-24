@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalScrollBarApi::class)
+
 /*
  * Adapted from HyperNavBar (https://github.com/HyperNavBar/HyperNavBar),
  * licensed under the Apache License, Version 2.0.
@@ -7,60 +9,51 @@
  */
 package com.os4.musiccover.ui.screen.about
 
-import com.os4.musiccover.ui.util.nextCard
-import com.os4.musiccover.ui.util.AppCard
-import com.os4.musiccover.ui.util.firstCard
-import com.os4.musiccover.ui.util.pageContentWindowInsets
-import com.os4.musiccover.ui.util.pageEndGap
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.add
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.computedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.os4.musiccover.R
+import com.os4.musiccover.ui.util.AppCard
 import com.os4.musiccover.ui.util.BlurredBar
 import com.os4.musiccover.ui.util.GlassPageBar
 import com.os4.musiccover.ui.util.LocalIsWideScreen
 import com.os4.musiccover.ui.util.LocalOs4Ui
 import com.os4.musiccover.ui.util.LocalPageBackdrop
-import com.os4.musiccover.ui.util.LocalRailOverlayStart
-import com.os4.musiccover.ui.util.LocalUseGlassRail
 import com.os4.musiccover.ui.util.PageBackButton
-import com.os4.musiccover.ui.util.railOverlayStartPadding
+import com.os4.musiccover.ui.util.appPageTopBarInsets
+import com.os4.musiccover.ui.util.firstCard
+import com.os4.musiccover.ui.util.pageContentPadding
+import com.os4.musiccover.ui.util.pageEndGap
 import com.os4.musiccover.ui.util.pageScrollModifiers
 import com.os4.musiccover.ui.util.rememberBlurBackdrop
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.basic.VerticalScrollBar
+import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 
-data class LibraryInfo(
+private data class LibraryInfo(
     val name: String,
     val artifactVersion: String,
     val website: String,
@@ -72,6 +65,10 @@ fun LicensePageContent(
     isBlurEnabled: Boolean = true,
 ) {
     val topAppBarScrollBehavior = MiuixScrollBehavior()
+    val lazyListState = rememberLazyListState()
+    val contentUnderTopBar by remember(lazyListState) {
+        computedStateOf { lazyListState.canScrollBackward }
+    }
     val backdrop = rememberBlurBackdrop()
     val os4 = LocalOs4Ui.current
     val blurActive = (isBlurEnabled || os4) && backdrop != null
@@ -84,36 +81,32 @@ fun LicensePageContent(
                     title = stringResource(R.string.third_party_licenses_title),
                     backdrop = backdrop,
                     scrollBehavior = topAppBarScrollBehavior,
+                    isContentScrolled = contentUnderTopBar,
                     onBack = onBack,
                 )
             } else {
                 BlurredBar(backdrop, blurActive, topAppBarScrollBehavior) {
                     TopAppBar(
                         title = stringResource(R.string.third_party_licenses_title),
-                        color = barColor,
+                        modifier = Modifier
+                            .background(barColor)
+                            .appPageTopBarInsets(),
+                        color = Color.Transparent,
                         scrollBehavior = topAppBarScrollBehavior,
+                        defaultWindowInsetsPadding = false,
                         expandable = !LocalIsWideScreen.current,
-                        // Shared with every other page that has a back arrow. This page keeps its
-                        // own Scaffold rather than using PageScaffold: its list is inset by the
-                        // display cutout on top of the window insets the frame already applies,
-                        // which no other page does.
                         navigationIcon = { PageBackButton(onBack) },
                     )
                 }
             }
         },
         popupHost = { },
-        contentWindowInsets = pageContentWindowInsets(),
+        contentWindowInsets = WindowInsets(0),
     ) { innerPadding ->
         val uriHandler = LocalUriHandler.current
-        val lazyListState = rememberLazyListState()
-        val layoutDirection = LocalLayoutDirection.current
-        val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
-        val contentPadding = PaddingValues(
-            top = innerPadding.calculateTopPadding(),
-            bottom = innerPadding.calculateBottomPadding() + pageEndGap,
-            start = innerPadding.calculateStartPadding(layoutDirection) + cutoutPadding.calculateLeftPadding(LayoutDirection.Ltr),
-            end = innerPadding.calculateEndPadding(layoutDirection) + cutoutPadding.calculateRightPadding(LayoutDirection.Ltr),
+        val contentPadding = pageContentPadding(
+            innerPadding = innerPadding,
+            extraBottom = pageEndGap,
         )
 
         val miuixName = stringResource(R.string.tl_miuix)
@@ -144,49 +137,40 @@ fun LicensePageContent(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (blurActive) Modifier.layerBackdrop(backdrop) else Modifier)
+                    .then(if (blurActive) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
                 LazyColumn(
                     overscrollEffect = null,
                     state = lazyListState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(
-                            if (LocalUseGlassRail.current) {
-                                Modifier.railOverlayStartPadding(LocalRailOverlayStart.current)
-                            } else {
-                                Modifier
-                            },
-                        )
                         .pageScrollModifiers(
                             showTopAppBar = true,
                             topAppBarScrollBehavior = topAppBarScrollBehavior,
-                        )
-                        .padding(
-                            start = contentPadding.calculateStartPadding(layoutDirection),
-                            end = contentPadding.calculateEndPadding(layoutDirection),
                         ),
-                    contentPadding = PaddingValues(
-                        top = contentPadding.calculateTopPadding(),
-                        bottom = contentPadding.calculateBottomPadding(),
-                    ),
+                    contentPadding = contentPadding,
                 ) {
-                    // One card of rows, as the credits page and miuix's example list theirs: a card
-                    // per library was a column of single-row islands (2026-10-14).
                     item(key = "libraries") {
                         AppCard(modifier = Modifier.firstCard()) {
                             libraries.forEach { library ->
                                 ArrowPreference(
                                     title = library.name,
                                     summary = "${library.artifactVersion} · ${library.website}",
-                                    onClick = {
-                                        uriHandler.openUri(library.website)
-                                    },
+                                    onClick = { uriHandler.openUri(library.website) },
                                 )
                             }
                         }
                     }
+                    item(key = "bottom_spacer") {
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
                 }
+                VerticalScrollBar(
+                    adapter = rememberScrollBarAdapter(lazyListState),
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                    trackPadding = contentPadding,
+                    topAppBarScrollBehavior = topAppBarScrollBehavior,
+                )
             }
         }
     }

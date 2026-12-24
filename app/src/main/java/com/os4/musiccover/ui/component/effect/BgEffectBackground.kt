@@ -21,7 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.os4.musiccover.ui.util.isInDarkTheme
-import com.os4.musiccover.ui.util.shouldShowSplitPane
+import com.os4.musiccover.ui.util.rememberIsWideScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
@@ -48,7 +48,7 @@ fun BgEffectBackground(
         modifier = modifier,
     ) {
         val surface = MiuixTheme.colorScheme.surface
-        val deviceType = if (shouldShowSplitPane()) DeviceType.PAD else DeviceType.PHONE
+        val deviceType = if (rememberIsWideScreen()) DeviceType.PAD else DeviceType.PHONE
         val isDarkTheme = isInDarkTheme()
         val painter = remember(isOs3Effect) { BgEffectPainter(isOs3Effect) }
 

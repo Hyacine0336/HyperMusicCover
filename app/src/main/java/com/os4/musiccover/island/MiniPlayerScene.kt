@@ -4,6 +4,7 @@ package com.os4.musiccover.island
 
 import com.os4.musiccover.Main
 import com.os4.musiccover.Xp
+import java.lang.ref.WeakReference
 /**
  * The editor reuses the keyguard window, and the control centre is drawn over it. Their explicit
  * SystemUI states decide whether the lock screen the mini player belongs to is actually what is
@@ -23,6 +24,7 @@ internal object MiniPlayerScene {
         private set
     @Volatile var statusBarState: Int = -1
         private set
+    @Volatile private var keyguardStateControllerRef: WeakReference<Any>? = null
     @Volatile var aodActive = false
         private set
     @Volatile private var fullScreenAod = false
@@ -50,6 +52,8 @@ internal object MiniPlayerScene {
     val controlCenterIsActive: Boolean
         get() = controlCenterActive
 
+    fun keyguardStateController(): Any? = keyguardStateControllerRef?.get()
+
     /** Each hook alone: a renamed class costs the one signal it carried, nothing else. */
     fun install(cl: ClassLoader) {
         fun hook(id: String, className: String, methodName: String, before: (List<Any?>) -> Unit) {
@@ -65,12 +69,22 @@ internal object MiniPlayerScene {
             "com.android.keyguard.injector.KeyguardViewMediatorInjector", "keyguardGoingAway") {
             setKeyguardGoingAway(true)
         }
-        hook("sysui.mini.scene.keyguard_state",
-            "com.android.systemui.statusbar.policy.KeyguardStateControllerImpl", "notifyKeyguardState") {
-            if (it.firstOrNull() == true) setKeyguardGoingAway(false)
-            val occluded = it.getOrNull(1) == true
-            setKeyguardOccluded(occluded)
-        }
+        runCatching {
+            Xp.hookAll(
+                "sysui.mini.scene.keyguard_state",
+                Xp.findClass("com.android.systemui.statusbar.policy.KeyguardStateControllerImpl", cl),
+                "notifyKeyguardState",
+            ) { chain ->
+                runCatching {
+                    val self = chain.thisObject
+                    if (self != null) keyguardStateControllerRef = WeakReference(self)
+                    if (chain.args.firstOrNull() == true) setKeyguardGoingAway(false)
+                    val occluded = chain.args.getOrNull(1) == true
+                    setKeyguardOccluded(occluded)
+                }.onFailure { Xp.w("MCMini: scene hook notifyKeyguardState failed: $it") }
+                chain.proceed()
+            }
+        }.onFailure { Xp.w("MCMini: scene hook notifyKeyguardState unavailable: $it") }
         hook("sysui.mini.scene.dozing",
             "com.android.systemui.statusbar.StatusBarStateControllerImpl", "setIsDozing") {
             setAodActive(it.firstOrNull() == true)

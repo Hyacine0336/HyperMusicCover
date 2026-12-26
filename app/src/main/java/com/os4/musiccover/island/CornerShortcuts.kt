@@ -1,8 +1,6 @@
 package com.os4.musiccover.island
 
-import android.app.KeyguardManager
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
@@ -13,8 +11,6 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Looper
 import android.os.SystemClock
-import android.os.UserHandle
-import android.provider.MediaStore
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -55,9 +51,6 @@ internal object CornerShortcuts {
 
     /** StatusBarState.KEYGUARD: the lock screen, with no shade over it. */
     private const val BAR_KEYGUARD = 1
-
-    /** SystemUI CAMERA_LAUNCH_SOURCE_AFFORDANCE for OEM lock-screen camera launchers. */
-    private const val CAMERA_LAUNCH_SOURCE_AFFORDANCE = 1
 
     /** Fallback poll cadence while actively on a screen-on tablet lock screen. */
     private const val POLL_MS = 250L
@@ -844,96 +837,15 @@ internal object CornerShortcuts {
     }
 
     /**
-     * Opens the camera the way the lock screen's own shortcut does, without dismissing keyguard.
-     *
-     * Tries mCameraGestureHelper, KeyguardBottomAreaInjector, mKeyguardBottomAreaView, and
-     * NotificationPanelViewController in order. When none match or one throws, falls back to
-     * INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE (when locked and secure) or
-     * INTENT_ACTION_STILL_IMAGE_CAMERA via Context.startActivityAsUser(CURRENT).
+     * Launches the lock-screen camera using the AOSP/HyperOS dual-path flow:
+     * secure lockscreen occludes keyguard; insecure or trusted lockscreen dismisses it.
      */
     private fun launchCamera(ctx: Context) {
-        val panel = panelRef?.get()
-        if (panel != null) {
-            val helper = runCatching { Xp.getObjectField(panel, "mCameraGestureHelper") }.getOrNull()
-            if (helper != null && tryInvokeCamera(helper, "cameraHelper")) return
-        }
-        val inj = owner?.get()
-        if (inj != null && tryInvokeCamera(inj, "bottomAreaInjector")) return
-        val bv = bottom?.get()
-        if (bv != null && tryInvokeCamera(bv, "bottomAreaView")) return
-        if (panel != null && tryInvokeCamera(panel, "panel")) return
-
-        val km = ctx.getSystemService(KeyguardManager::class.java)
-        val secure = km != null && km.isKeyguardLocked && km.isKeyguardSecure
-        val action = if (secure) {
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE
-        } else {
-            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
-        }
-        val intent = Intent(action).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            if (secure) addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
-        }
-        startAsUser(ctx, intent)
-        lastFire = if (secure) "secure intent" else "camera intent"
-    }
-
-    private fun tryInvokeCamera(target: Any, label: String): Boolean {
-        val excluded = arrayOf(
-            "animation", "goingtosleep", "gesture", "callback", "listener",
-            "pending", "intent", "affordance", "preview", "icon", "view", "state"
+        lastFire = LockScreenCamera.launch(
+            ctx,
+            loader,
+            listOf(owner?.get(), bottom?.get(), panelRef?.get()),
         )
-        for (exactOnly in booleanArrayOf(true, false)) {
-            var c: Class<*>? = target.javaClass
-            while (c != null) {
-                for (m in c.declaredMethods) {
-                    if (m.returnType != Void.TYPE) continue
-                    val n = m.name.lowercase()
-                    if (exactOnly) {
-                        if (n != "launchcamera") continue
-                    } else {
-                        if (!n.contains("camera")) continue
-                        if (!n.startsWith("launch") && !n.startsWith("start") && !n.startsWith("open")) continue
-                        if (excluded.any { n.contains(it) }) continue
-                    }
-                    val p = m.parameterTypes
-                    val args: Array<Any?> = when {
-                        p.isEmpty() -> emptyArray()
-                        p.size == 1 && p[0] == Int::class.javaPrimitiveType ->
-                            arrayOf(CAMERA_LAUNCH_SOURCE_AFFORDANCE)
-                        p.size == 1 && p[0] == String::class.java ->
-                            arrayOf("lockscreen_affordance")
-                        p.size == 2 && p[0] == Boolean::class.javaPrimitiveType &&
-                            p[1] == Int::class.javaPrimitiveType ->
-                            arrayOf(false, CAMERA_LAUNCH_SOURCE_AFFORDANCE)
-                        else -> continue
-                    }
-                    try {
-                        m.isAccessible = true
-                        m.invoke(target, *args)
-                        lastFire = "$label.${m.name}/${p.size}"
-                        return true
-                    } catch (t: Throwable) {
-                        Xp.w(TAG + "$label.${m.name}/${p.size} failed: " + t)
-                    }
-                }
-                c = c.superclass
-            }
-        }
-        return false
-    }
-
-    private fun startAsUser(ctx: Context, intent: Intent) {
-        try {
-            val m = Context::class.java.getMethod(
-                "startActivityAsUser", Intent::class.java, UserHandle::class.java
-            )
-            val current = UserHandle::class.java.getField("CURRENT").get(null) as UserHandle
-            m.invoke(ctx, intent, current)
-        } catch (t: Throwable) {
-            Xp.w(TAG + "startActivityAsUser failed, falling back: " + t)
-            ctx.startActivity(intent)
-        }
     }
 
     private fun toggleTorch(ctx: Context) {
@@ -1002,22 +914,9 @@ internal object CornerShortcuts {
         return fallback
     }
 
-    /** Every camera method the panel and bottom area have, for `op corners`. */
-    private fun cameraMethods(): String {
-        val names = LinkedHashSet<String>()
-        for (target in listOfNotNull(panelRef?.get(), owner?.get(), bottom?.get())) {
-            var c: Class<*>? = target.javaClass
-            while (c != null) {
-                for (m in c.declaredMethods) {
-                    if (m.name.lowercase().contains("camera")) {
-                        names.add("${c.simpleName}.${m.name}/${m.parameterCount}")
-                    }
-                }
-                c = c.superclass
-            }
-        }
-        return if (names.isEmpty()) "none" else names.joinToString(",")
-    }
+    /** Diagnostic summary of lock-screen camera launch dependencies, for `op corners`. */
+    private fun cameraMethods(): String =
+        LockScreenCamera.describe(loader, listOf(owner?.get(), bottom?.get(), panelRef?.get()))
 
     private fun overlay(host: ViewGroup): FrameLayout {
         val o = overlay
@@ -1095,6 +994,7 @@ internal object CornerShortcuts {
     /** The hot reload's teardown: nothing of ours is left in the tree it inherited. */
     @JvmStatic
     fun retire() {
+        LockScreenCamera.reset()
         resetTouch()
         stopSplitAnim()
         val o = overlay

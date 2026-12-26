@@ -1,5 +1,43 @@
 # Changelog / 更新日志
 
+## v0.9.62.1-Pearl (2026-12-26)
+
+> **HyperOS 4 音乐锁屏模块 · 平板增强分支** | **HyperOS 4 Lock Screen Music Module · Tablet Enhanced Fork**
+>
+> 基于 `v0.9.62-Castorice` 的锁屏相机专项修复版本。以下为本版本更新日志（中 / EN）。
+
+---
+
+## 🇨🇳 更新日志（中文）
+
+### 🐛 问题修复（Bug Fixes）
+
+- **重写平板锁屏相机启动链路（有密码 / 无密码双通道）**：新增 `LockScreenCamera`，对齐 AOSP Android 15+ 与 HyperOS 4 锁屏相机标准流程，移除旧版易在平板端静默短路或吞错的宽泛反射调用。
+  - **有密码锁屏（安全锁定态）**：优先通过 `KeyguardStateController.isMethodSecure() && !canDismissLockScreen()`（兜底 `KeyguardManager.isDeviceLocked`）精准识别安全锁定状态；构造 `INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE` 并补齐 HyperOS 必需标志（`ShowCameraWhenLocked`、`StartActivityWhenLocked`、`isSecure`、`camera_launch_source`）与解析后的显式组件名，优先经 `ActivityTaskManager.startActivityAsUser` + `ActivityOptions`（允许后台启动、禁用画中画、无缝旋转）直接覆盖锁屏启动；多相机无默认时自动转交 `ActivityStarter` 先解锁再选择。
+  - **无密码 / 已信任免密锁屏**：改走 `INTENT_ACTION_STILL_IMAGE_CAMERA` 并优先通过 `ActivityStarter.startActivity(intent, false)`（兼容 `postStartActivityDismissingKeyguard` 与 `IWindowManager.dismissKeyguard` 兜底）解除锁屏后拉起普通相机，解决此前相机被锁屏窗口遮挡在后台无法显现的问题。
+  - 新增 600ms 连点防抖、运行时动态拼接宿主类名（避免 R8 混淆失效），并在 `op corners` 探针中补充 `starter` / `ksc` / `atm` 依赖诊断输出与配套 JVM 单元测试（`LockScreenCameraTest`）。
+
+### 🔧 构建与发布（Build & Release）
+
+- `release.yml` 支持四段式热修版本标签（`vMAJOR.MINOR.PATCH.HOTFIX[-NAME]`）并自动递增 `versionCode`。
+
+---
+
+## 🇺🇸 Changelog (English)
+
+### 🐛 Bug Fixes
+
+- **Rewrote Tablet Lock-Screen Camera Launch Flow (Secure / Insecure Dual Path)**: Added `LockScreenCamera` aligned with AOSP Android 15+ and HyperOS 4 lock-screen camera flows, replacing the old broad reflection calls that could silently no-op or swallow failures on tablets.
+  - **Secure Lock Screen**: Detects secure locked state via `KeyguardStateController.isMethodSecure() && !canDismissLockScreen()` (falling back to `KeyguardManager.isDeviceLocked`), builds `INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE` with HyperOS extras (`ShowCameraWhenLocked`, `StartActivityWhenLocked`, `isSecure`, `camera_launch_source`) and an explicit resolved component, and launches over the keyguard via `ActivityTaskManager.startActivityAsUser` + `ActivityOptions` (BAL allowed, no PiP, seamless rotation). When multiple cameras resolve to a chooser, hands off to `ActivityStarter` so the user unlocks first.
+  - **Insecure / Trust-Dismissible Lock Screen**: Uses `INTENT_ACTION_STILL_IMAGE_CAMERA` and launches through `ActivityStarter.startActivity(intent, false)` (with `postStartActivityDismissingKeyguard` and `IWindowManager.dismissKeyguard` fallbacks) to dismiss the keyguard instead of leaving the camera hidden behind it.
+  - Added 600ms tap debounce, runtime-assembled host class names for R8 safety, `starter` / `ksc` / `atm` diagnostics in `op corners`, and JVM unit tests (`LockScreenCameraTest`).
+
+### 🔧 Build & Release
+
+- Updated `release.yml` to accept 4-segment hotfix tags (`vMAJOR.MINOR.PATCH.HOTFIX[-NAME]`) and increment `versionCode` automatically.
+
+---
+
 ## v0.9.62-Castorice (2026-12-26)
 
 > **HyperOS 4 音乐锁屏模块 · 平板增强分支** | **HyperOS 4 Lock Screen Music Module · Tablet Enhanced Fork**

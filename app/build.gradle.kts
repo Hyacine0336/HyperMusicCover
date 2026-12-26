@@ -38,8 +38,8 @@ android {
         // CI stamps builds so every one is distinguishable in LSPosed and in the About page:
         // release.yml derives -PmcVersionName / -PmcVersionCode from the tag, nightly.yml adds
         // -PmcVersionSuffix. Plain local builds default to the latest upstream stable release.
-        versionCode = (findProperty("mcVersionCode") as String?)?.toInt() ?: 962004
-        versionName = ((findProperty("mcVersionName") as String?) ?: "0.9.62-pad.4") +
+        versionCode = (findProperty("mcVersionCode") as String?)?.toInt() ?: 962200
+        versionName = ((findProperty("mcVersionName") as String?) ?: "0.9.62.1-Pearl") +
                 ((findProperty("mcVersionSuffix") as String?) ?: "")
         // The hot reload's fault injection (HotReload), for a release-signed test build on the
         // phone: -PmcHrFaults=true. Off in every build CI makes.

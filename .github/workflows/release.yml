@@ -42,30 +42,38 @@ jobs:
           set -euo pipefail
           tag="${{ inputs.tag || github.ref_name }}"
           name="${tag#v}"
-          # A name may carry a channel after the numbers (v0.9.62-Cyrene). The code is worked out
-          # from the numbers alone; the whole name is what the APK reports as its version.
+          # A name may carry a channel after the numbers (v0.9.62-Cyrene) and an optional hotfix
+          # segment (v0.9.62.1-Pearl). The code is worked out from the numbers alone; the whole
+          # name is what the APK reports as its version.
           numeric="${name%%-*}"
           # Every part is checked before it is used: "0.03" would otherwise split to minor 03 and
           # patch 03, pass the numeric test below, and publish a versionCode no later v0.0.x could
           # ever climb over.
-          IFS=. read -r major minor patch <<< "$numeric"
-          if [ -z "${major:-}" ] || [ -z "${minor:-}" ] || [ -z "${patch:-}" ]; then
-            echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH[-NAME]"
+          IFS=. read -r major minor patch hotfix extra <<< "$numeric"
+          if [ -z "${major:-}" ] || [ -z "${minor:-}" ] || [ -z "${patch:-}" ] || [ -n "${extra:-}" ]; then
+            echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH[.HOTFIX][-NAME]"
             exit 1
           fi
           for part in "$major" "$minor" "$patch"; do
             case "$part" in
               ''|*[!0-9]*)
-                echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH[-NAME]"
+                echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH[.HOTFIX][-NAME]"
                 exit 1 ;;
             esac
           done
-          # Each release on the same numbers is a hundred above the one before it, so a build
-          # always installs over the last one without anyone keeping a counter by hand: the count
-          # of the tags already cut on these numbers is the step. 0.9.62's first release is 962000,
-          # the next 962100, and so on.
+          if [ -n "${hotfix:-}" ]; then
+            case "$hotfix" in
+              *[!0-9]*)
+                echo "::error::tag '$tag' is not vMAJOR.MINOR.PATCH[.HOTFIX][-NAME]"
+                exit 1 ;;
+            esac
+          fi
+          # Each release on the same major.minor.patch is a hundred above the one before it, so a
+          # build always installs over the last one without anyone keeping a counter by hand: the
+          # count of the tags already cut on these numbers is the step. 0.9.62's first release is
+          # 962000, the next 962100, and so on.
           base=$(( (major * 10000 + minor * 100 + patch) * 1000 ))
-          earlier=$(git tag --list "v${numeric}*" | grep -Fvx "$tag" | wc -l)
+          earlier=$({ git tag --list "v${major}.${minor}.${patch}" "v${major}.${minor}.${patch}-*" "v${major}.${minor}.${patch}.*" | grep -Fvx "$tag" || true; } | wc -l)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "code=$(( base + earlier * 100 ))" >> "$GITHUB_OUTPUT"
